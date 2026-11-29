@@ -43,23 +43,17 @@ const codex = (model: string, effort: string): AutoCandidate => ({
   model,
   effort,
 });
-const grok = (effort: string): AutoCandidate => ({ driver: "grok", model: "grok-4.7", effort });
 /** Claude models on the Antigravity (Google) subscription: a third Claude pool. */
 const antigravity = (model: string, effort: string): AutoCandidate => ({
   driver: "antigravity",
   model,
   effort,
 });
-const opencode = (model: string, effort: string): AutoCandidate => ({
-  driver: "opencode",
-  model,
-  effort,
-});
 
 /**
- * Tiers of similar strength per level: Auto takes the first tier with a usable model, and in it
- * the subscription furthest under budget, so quota that would expire unused goes first. High:
- * Opus 5.5 max first. Medium: Opus 5.5, Sol and Hydrogen share a tier. Low: Sonnet or Luna first.
+ * Orchestrators only: free or weak models (OpenCode, Grok free, Haiku, Flash, GPT-OSS) serve as
+ * delegate_task workers, never as a thread's model. Inside a level, the first tier with a usable
+ * model wins, and in it the subscription furthest under budget.
  */
 const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCandidate>>>> = {
   high: [
@@ -73,13 +67,6 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
       codex("gpt-6.2-sol", "high"),
       antigravity("claude-opus-4-6-thinking", "high"),
       claude("claude-sonnet-5-5", "high"),
-    ],
-    [antigravity("gemini-3.8-flash", "high"), opencode("opencode/beam-free", "high")],
-    [
-      antigravity("gpt-oss-120b-medium", ""),
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-      grok("high"),
     ],
     [codex("gpt-6-luna", "high")],
   ],
@@ -98,32 +85,11 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
       antigravity("claude-sonnet-4-6", "medium"),
     ],
     [codex("gpt-6-luna", "medium")],
-    [
-      antigravity("gemini-3.8-flash", "high"),
-      antigravity("gpt-oss-120b-medium", ""),
-      opencode("opencode/beam-free", "medium"),
-    ],
-    [
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-      grok("medium"),
-    ],
   ],
   low: [
     [claude("claude-sonnet-5-5", "low"), codex("gpt-6-luna", "low")],
     [codex("gpt-6.1-terra", "low")],
-    [
-      opencode("opencode/beam-free", "low"),
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-    ],
-    [
-      antigravity("gemini-4-hydrogen", "low"),
-      antigravity("gemini-3.8-flash", "low"),
-      antigravity("gpt-oss-120b-medium", ""),
-      antigravity("claude-sonnet-4-6", "low"),
-    ],
-    [claude("claude-haiku-5-5", "low"), grok("low")],
+    [antigravity("gemini-4-hydrogen", "low"), antigravity("claude-sonnet-4-6", "low")],
   ],
 };
 

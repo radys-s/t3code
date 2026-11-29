@@ -208,18 +208,18 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("steps down to other subscriptions when both Claude accounts are exhausted", () => {
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+    const luna = {
+      ...claude("codex", 0, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6-luna", name: "GPT-6 Luna", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100), grok];
+    const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100), luna];
     expect(
       resolveAutoModelSelection({ selection: auto(), providers, now })?.selection,
     ).toMatchObject({
-      instanceId: "grok",
-      model: "grok-4.7",
+      instanceId: "codex",
+      model: "gpt-6-luna",
     });
   });
 
@@ -429,40 +429,28 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("does not let unknown usage pull a sticky thread off a known account", () => {
-    const openCode = {
-      ...claude("openCode", 10, false),
-      driver: ProviderDriverKind.make("opencode"),
+    const sol = {
+      ...claude("codex", 10, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isCustom: false, capabilities: null }],
+    } as unknown as ServerProvider;
+    const agy = {
+      ...claude("agy", 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
       models: [
         {
-          slug: "opencode/big-pickle",
-          name: "Big Pickle",
+          slug: "claude-sonnet-4-6",
+          name: "Claude Sonnet 4.6",
           isCustom: false,
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "variant",
-                label: "Variant",
-                type: "select" as const,
-                options: [{ id: "medium", label: "medium" }],
-              },
-            ],
-          },
+          capabilities: null,
         },
       ],
-    } as unknown as ServerProvider;
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = {
-      instanceId: ProviderInstanceId.make("openCode"),
-      model: "opencode/big-pickle",
-    };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
     expect(
-      resolveAutoModelSelection({ selection: auto(), providers: [grok, openCode], now, current }),
-    ).toMatchObject({ sticky: true, selection: { instanceId: "openCode" } });
+      resolveAutoModelSelection({ selection: auto(), providers: [agy, sol], now, current }),
+    ).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
   });
 
   it("switches to the other account once a 5-hour or weekly window is 90% used", () => {
@@ -656,7 +644,6 @@ describe("resolveAutoModelSelection", () => {
     }
     for (const [id, driver, model, option] of [
       ["agy", "antigravity", "claude-sonnet-4-6", "thinking_level"],
-      ["free", "opencode", "opencode/big-pickle", "variant"],
     ] as const) {
       expect(
         resolveAutoModelSelection({
@@ -668,7 +655,7 @@ describe("resolveAutoModelSelection", () => {
           now,
         })?.selection.instanceId,
       ).toBe("codex");
-      // Low starts with Sonnet 5.5 or Luna; Antigravity and the free models come after.
+      // Low starts with Sonnet 5.5 or Luna; Antigravity comes after.
       expect(
         resolveAutoModelSelection({
           selection: auto("low"),
@@ -694,17 +681,34 @@ describe("resolveAutoModelSelection", () => {
     const route = (providers: ServerProvider[]) =>
       resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection;
 
-    // Gemini Flash outranks Grok at high (Grok failed the hard test in MODELS.md).
-    expect(route([...claudeOut, gemini, grok, codex])?.instanceId).toBe("antigravity");
-    expect(route([...claudeOut, grok, codex])?.instanceId).toBe("grok");
-    expect(route([...claudeOut, gemini])).toMatchObject({
-      instanceId: "antigravity",
-      model: "gemini-3.8-flash",
-      options: [
-        { id: "thinking_level", value: "high" },
-        { id: "auto", value: "high" },
-      ],
-    });
+    // Workers never orchestrate: with Claude out, high falls to Luna, not Flash or Grok.
+    expect(route([...claudeOut, gemini, grok, codex])?.instanceId).toBe("codex");
+  });
+
+  it("never puts a thread on a worker-only model", () => {
+    const worker = (id: string, driver: string, slug: string) =>
+      ({
+        ...claude(id, 0, false),
+        driver: ProviderDriverKind.make(driver),
+        models: [{ slug, name: slug, isCustom: false, capabilities: null }],
+        usageLimits: undefined,
+      }) as unknown as ServerProvider;
+    const workers = [
+      worker("free", "opencode", "opencode/big-pickle"),
+      worker("deepseek", "opencode", "opencode/deepseek-v4.1-flash-free"),
+      worker("grok", "grok", "grok-4.7"),
+      worker("agyFlash", "antigravity", "gemini-3.8-flash"),
+      worker("agyOss", "antigravity", "gpt-oss-120b-medium"),
+      {
+        ...claude("haiku", 0),
+        models: [{ slug: "claude-haiku-5-5", name: "Haiku", isCustom: false, capabilities: null }],
+      } as unknown as ServerProvider,
+    ];
+    for (const level of ["high", "medium", "low"]) {
+      expect(
+        resolveAutoModelSelection({ selection: auto(level), providers: workers, now }),
+      ).toBeNull();
+    }
   });
 
   it("prefers Hydrogen before Antigravity Claude and skips DeepSeek at every Auto level", () => {
@@ -907,25 +911,25 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("returns from a weaker fallback once a better model has room again", () => {
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+    const luna = {
+      ...claude("codex", 0, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6-luna", name: "GPT-6 Luna", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = { instanceId: ProviderInstanceId.make("grok"), model: "grok-4.7" };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
     const resolve = (claudeUsed: number) =>
       resolveAutoModelSelection({
         selection: auto(),
-        providers: [claude("claudeAuto", claudeUsed), grok],
+        providers: [claude("claudeAuto", claudeUsed), luna],
         now,
         current,
       });
-    // Claude is back: the thread leaves Grok.
+    // Claude is back: the thread leaves Luna.
     expect(resolve(10)).toMatchObject({ sticky: false, selection: { instanceId: "claudeAuto" } });
     // Claude is nearly out or exhausted: no hop back that would fail again at once.
-    expect(resolve(95)).toMatchObject({ sticky: true, selection: { instanceId: "grok" } });
-    expect(resolve(100)).toMatchObject({ sticky: true, selection: { instanceId: "grok" } });
+    expect(resolve(95)).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
+    expect(resolve(100)).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
   });
 
   it("returns null when nothing is usable", () => {

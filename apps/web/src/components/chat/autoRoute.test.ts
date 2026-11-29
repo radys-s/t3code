@@ -78,11 +78,11 @@ describe("describeAutoRoute", () => {
     const entries = deriveProviderInstanceEntries([
       provider("claudeAuto", "Auto", "claudeAgent", claudeModels, 100),
       provider("claudeAutoB", "Auto B", "claudeAgent", claudeModels, 100),
-      provider("grok", "Grok Build", "grok", [{ slug: "grok-4.7", name: "Grok 4.7" }], 0),
+      provider("codex", "Codex", "codex", [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol" }], 0),
     ]);
     expect(describeAutoRoute({ entries, now })).toMatchObject({
-      driverKind: "grok",
-      label: expect.stringMatching(/Grok 4\.7 \(Grok Build\)$/),
+      driverKind: "codex",
+      label: expect.stringMatching(/6\.2 Sol \(Codex\)$/),
     });
   });
 });
