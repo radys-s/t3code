@@ -25,7 +25,9 @@ describe("retainedModelWhileProviderLocked", () => {
 
 describe("withPinnedAutoLevels", () => {
   const id = (value: string) => ProviderInstanceId.make(value);
-  const autoRows = ["auto-low", "auto-medium", "auto-high"].map((slug) => ({ slug }));
+  const autoRows = ["auto-low", "auto-medium", "auto-high", "auto-adaptive"].map((slug) => ({
+    slug,
+  }));
   const entries = [
     { instanceId: id("codex"), driverKind: ProviderDriverKind.make("codex") },
     { instanceId: id("claudeAgent"), driverKind: claude },
@@ -40,6 +42,7 @@ describe("withPinnedAutoLevels", () => {
 
   it("pins the first Claude instance's Auto levels above saved favorites", () => {
     expect(withPinnedAutoLevels(saved, entries, options)).toEqual([
+      { provider: "claudeAgent", model: "auto-adaptive" },
       { provider: "claudeAgent", model: "auto-high" },
       { provider: "claudeAgent", model: "auto-medium" },
       { provider: "claudeAgent", model: "auto-low" },
@@ -52,7 +55,13 @@ describe("withPinnedAutoLevels", () => {
     expect(withPinnedAutoLevels(own, entries, options)).toBe(own);
   });
 
-  it("changes nothing when no Claude instance lists the Auto levels", () => {
+  it("pins Adaptive for a Codex-only environment", () => {
+    expect(
+      withPinnedAutoLevels(saved, entries.slice(0, 1), new Map([[id("codex"), autoRows]]))[0],
+    ).toEqual({ provider: "codex", model: "auto-adaptive" });
+  });
+
+  it("changes nothing when no provider lists the Auto levels", () => {
     expect(withPinnedAutoLevels(saved, entries.slice(0, 1), options)).toBe(saved);
   });
 });

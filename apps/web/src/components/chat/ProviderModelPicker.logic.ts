@@ -21,31 +21,28 @@ export function retainedModelWhileProviderLocked(
 }
 
 /**
- * Auto High, Medium and Low lead Favorites on every machine, from the first Claude instance that
+ * Auto rows lead Favorites on every machine, from the first provider instance that
  * lists them, until the user stars an Auto level themselves.
  */
 export function withPinnedAutoLevels(
   favorites: ReadonlyArray<Favorite>,
   entries: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
-    readonly driverKind: ProviderDriverKind;
   }>,
   optionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<{ readonly slug: string }>>,
 ): ReadonlyArray<Favorite> {
   if (favorites.some((favorite) => isAutoModelSlug(favorite.model))) return favorites;
   const levels = AUTO_LEVEL_MODELS.map((model) => model.slug).reverse();
-  const host = entries.find(
-    (entry) =>
-      entry.driverKind === "claudeAgent" &&
-      levels.every((slug) =>
-        (optionsByInstance.get(entry.instanceId) ?? []).some((option) => option.slug === slug),
-      ),
+  const host = entries.find((entry) =>
+    levels.every((slug) =>
+      (optionsByInstance.get(entry.instanceId) ?? []).some((option) => option.slug === slug),
+    ),
   );
   if (!host) return favorites;
   return [...levels.map((model) => ({ provider: host.instanceId, model })), ...favorites];
 }
 
-/** Favorites view order: Auto High, Medium, Low first, then the rest as sorted. */
+/** Keep the Auto rows together at the top of Favorites. */
 export function autoLevelsFirst<T extends { readonly slug: string }>(items: ReadonlyArray<T>): T[] {
   const levels = AUTO_LEVEL_MODELS.map((model) => model.slug).reverse();
   const auto = levels.flatMap((slug) => items.filter((item) => item.slug === slug));

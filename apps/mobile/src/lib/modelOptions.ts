@@ -1,3 +1,4 @@
+import { isAdaptiveAutoSelection } from "@t3tools/shared/autoModel";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -210,7 +211,8 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      (!isAdaptiveAutoSelection(selection) &&
+        !provider.models.some((model) => model.slug === selection.model)))
   );
 }
 

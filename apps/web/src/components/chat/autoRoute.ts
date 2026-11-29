@@ -3,7 +3,7 @@ import {
   type ModelSelection,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
-import { resolveAutoModelSelection } from "@t3tools/shared/autoModel";
+import { isAdaptiveAutoSelection, resolveAutoModelSelection } from "@t3tools/shared/autoModel";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
@@ -31,12 +31,14 @@ export function describeAutoRoute(input: {
   readonly options?: ModelSelection["options"];
   readonly now: number;
 }): AutoRoute | null {
+  const selection = {
+    instanceId: ProviderInstanceId.make("auto"),
+    model: input.model ?? "auto",
+    ...(input.options ? { options: input.options } : {}),
+  };
+  if (isAdaptiveAutoSelection(selection)) return null;
   const resolution = resolveAutoModelSelection({
-    selection: {
-      instanceId: ProviderInstanceId.make("auto"),
-      model: input.model ?? "auto",
-      ...(input.options ? { options: input.options } : {}),
-    },
+    selection,
     providers: input.entries.map((entry) => entry.snapshot),
     now: input.now,
   });
