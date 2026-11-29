@@ -111,6 +111,9 @@ describe("resolveAutoModelSelection", () => {
     ["Co je špatně v tomhle kódu, proč to padá?", false, "medium"],
     ["kde je chyba v synchronizaci", false, "medium"],
     ["Co je proč", false, "medium"],
+    ["what is a mutex", false, "low"],
+    ["Fix a typo in README.md", false, "low"],
+    ["Hrozí ztrátě dat?", false, "high"],
     ["what is the best way to design the sync layer?", false, "medium"],
   ] as const)("routes adaptive task %s to %s effort", (text, hasAttachments, expected) => {
     const selection = { ...auto(), model: "auto-adaptive" };
@@ -141,6 +144,18 @@ describe("resolveAutoModelSelection", () => {
     for (const text of ["ano, pokračuj", "Yes, go ahead", "udělej to", "ok do it"]) {
       expect(resolveAutoModelSelection({ ...followup, task: { text } })?.level).toBe("high");
     }
+    const lowFollowup = {
+      ...followup,
+      current: { ...high!, options: [{ id: "auto", value: "low" }] },
+    };
+    expect(
+      resolveAutoModelSelection({ ...lowFollowup, task: { text: "ok, deploy to production" } })
+        ?.level,
+    ).toBe("high");
+    expect(
+      resolveAutoModelSelection({ ...lowFollowup, task: { text: "ok, now add pagination" } })
+        ?.level,
+    ).toBe("medium");
     expect(
       resolveAutoModelSelection({ ...followup, task: { text: "Where is the README?" } })?.level,
     ).toBe("low");
