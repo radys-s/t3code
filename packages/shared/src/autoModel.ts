@@ -98,13 +98,23 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
  * Flash) and third-party (Claude 4.6, GPT-OSS). Other providers meter the whole account: "*".
  */
 export function autoQuotaPool(driver: string, model: string): string {
-  // Claude Agent also lists claude-*-4-6, and its limits cover the whole account.
+  // Claude has one-model weekly windows (`seven_day_<model>`); a "*" bench still covers the account.
+  if (driver === "claudeAgent") return model;
   if (driver !== "antigravity") return "*";
   // Measured 2026-11-28: Hydrogen and Flash fail together with "Individual quota reached";
   // GPT-OSS and the Claude 4.6 models together with "Third-party quota reached".
   if (/^gemini-/.test(model)) return "gemini";
   if (/^claude-.*-4-6/.test(model) || /^gpt-oss/.test(model)) return "third-party";
   return "*";
+}
+
+/**
+ * What a usage-limit failure benches: on Claude only the failed model when the exhausted window
+ * is that model's weekly allowance (Opus out leaves Fable and Sonnet usable), else the account.
+ */
+export function autoBenchPool(provider: ServerProvider, model: string, now: number): string {
+  if (provider.driver !== "claudeAgent") return autoQuotaPool(provider.driver, model);
+  return exhaustedUsageWindow(provider, now, model)?.id.startsWith("seven_day_") ? model : "*";
 }
 
 /** Windows the server derives from Auto's own state for display; routing skips them. */

@@ -11,6 +11,7 @@ import {
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
   autoLevelSelection,
+  autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
   isAutoModelSlug,
@@ -1053,6 +1054,21 @@ describe("resolveAutoModelSelection", () => {
     });
   });
 
+  it("benches only the Claude model whose weekly allowance ran out", () => {
+    const weeklyReset = inHours(48);
+    const opusOut = withWindow(withWeekly(claude("claudeAuto", 40), 60, weeklyReset), {
+      id: "seven_day_opus",
+      kind: "weekly",
+      label: "Weekly · Opus",
+      usedPercent: 100,
+      resetsAt: weeklyReset,
+    });
+    expect(autoBenchPool(opusOut, "claude-opus-5-5", now)).toBe("claude-opus-5-5");
+    // The 5-hour window covers the whole account.
+    expect(autoBenchPool(claude("claudeAuto", 100), "claude-opus-5-5", now)).toBe("*");
+    expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+  });
+
   it("maps Antigravity models to their quota pools and other providers to the whole account", () => {
     // Hydrogen and Flash share one quota; Claude 4.6 and GPT-OSS share the third-party one.
     expect(autoQuotaPool("antigravity", "gemini-4-hydrogen")).toBe("gemini");
@@ -1060,9 +1076,6 @@ describe("resolveAutoModelSelection", () => {
     expect(autoQuotaPool("antigravity", "claude-opus-4-6-thinking")).toBe("third-party");
     expect(autoQuotaPool("antigravity", "claude-sonnet-4-6")).toBe("third-party");
     expect(autoQuotaPool("antigravity", "gpt-oss-120b-medium")).toBe("third-party");
-    // Claude Agent lists Opus 4.6 too, and a Claude limit covers the whole account.
-    expect(autoQuotaPool("claudeAgent", "claude-opus-4-6")).toBe("*");
-    expect(autoQuotaPool("claudeAgent", "claude-opus-5-5")).toBe("*");
     expect(autoQuotaPool("codex", "gpt-6.2-sol")).toBe("*");
   });
 });

@@ -7,7 +7,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { autoQuotaPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoBenchPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -163,11 +163,11 @@ export const make = Effect.gen(function* () {
       const plan = autoFailoverPlan({ shell, runId, failedInstanceId, nowMs });
       if (plan === null) return;
       // Bench the instance either way, so the next message the user sends routes around it.
-      // A usage limit on Antigravity benches only that model's pool (Hydrogen running out leaves
-      // its Claude and Flash models usable); anything else benches the whole instance.
+      // A usage limit benches only the exhausted pool where the provider says which one
+      // (see autoBenchPool); anything else benches the whole instance.
       const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
-      const driver = providers.find((p) => p.instanceId === plan.failedInstanceId)?.driver;
-      const pool = plan.modelLimit && driver ? autoQuotaPool(driver, failedModel) : "*";
+      const failed = providers.find((p) => p.instanceId === plan.failedInstanceId);
+      const pool = plan.modelLimit && failed ? autoBenchPool(failed, failedModel, nowMs) : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);
       // The same switch as resuming at reset: off means T3 sends nothing on its own.
       if (!(yield* settings.getSettings).autoResumeLimitedThreads) return;
