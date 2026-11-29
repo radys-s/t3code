@@ -547,7 +547,7 @@ describe("resolveAutoModelSelection", () => {
     ).toBeNull();
   });
 
-  it("routes ChatGPT models by tier against Antigravity, Gemini Flash, Grok and the free models", () => {
+  it("routes ChatGPT models by tier against Antigravity and moves threads off worker models", () => {
     const other = (
       id: string,
       driver: string,
