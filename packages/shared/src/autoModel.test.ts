@@ -106,6 +106,12 @@ describe("resolveAutoModelSelection", () => {
     ["Implement pagination", false, "medium"],
     ["Design an architecture for background jobs", false, "high"],
     ["Navrhni migraci databáze", false, "high"],
+    ["Opravit to na produkci", false, "high"],
+    ["Přidej autorizaci k API", false, "high"],
+    ["Co je špatně v tomhle kódu, proč to padá?", false, "medium"],
+    ["kde je chyba v synchronizaci", false, "medium"],
+    ["Co je proč", false, "medium"],
+    ["what is the best way to design the sync layer?", false, "medium"],
   ] as const)("routes adaptive task %s to %s effort", (text, hasAttachments, expected) => {
     const selection = { ...auto(), model: "auto-adaptive" };
     const route = resolveAutoModelSelection({
@@ -132,6 +138,9 @@ describe("resolveAutoModelSelection", () => {
     expect(resolveAutoModelSelection({ ...followup, task: { text: "Continue." } })?.level).toBe(
       "high",
     );
+    for (const text of ["ano, pokračuj", "Yes, go ahead", "udělej to", "ok do it"]) {
+      expect(resolveAutoModelSelection({ ...followup, task: { text } })?.level).toBe("high");
+    }
     expect(
       resolveAutoModelSelection({ ...followup, task: { text: "Where is the README?" } })?.level,
     ).toBe("low");

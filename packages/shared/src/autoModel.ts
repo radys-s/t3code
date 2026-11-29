@@ -241,16 +241,19 @@ interface AutoTask {
 
 function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
   const text = task.text.trim();
+  // A short approval ("ano, pokračuj", "yes, go ahead") carries on at the level that planned it.
   if (
     !task.hasAttachments &&
-    /^(?:yes|ok(?:ay)?|go ahead|continue|proceed|keep going|ano|jo|jasně|pokračuj)[.! ]*$/iu.test(
+    text.length <= 40 &&
+    !text.includes("?") &&
+    /^(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)(?![\p{L}])/iu.test(
       text,
     )
   ) {
     return previous ?? DEFAULT_LEVEL;
   }
   if (
-    /\b(?:architect(?:ure)?|redesign|migrat(?:e|ion)|race condition|deadlock|data loss|auth(?:entication|orization)?|security|permissions?|production|rollback|breaking change|cross[- ](?:service|platform)|orchestrat\w*|root cause)\b|architektur|migrac|oprávněn|bezpečnost|produkční/iu.test(
+    /\b(?:architect(?:ure)?|redesign|migrat(?:e|ion)|race condition|deadlock|data loss|auth(?:entication|orization)?|security|permissions?|production|rollback|breaking change|cross[- ](?:service|platform)|orchestrat\w*|root cause)\b|architektur|migrac|oprávněn|bezpečnost|produkc|produkční|autentiz|autoriz|souběh|ztrát\w* dat/iu.test(
       text,
     )
   ) {
@@ -259,7 +262,9 @@ function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLev
   if (
     !task.hasAttachments &&
     text.length <= 160 &&
-    !/[\n;]|\b(?:and|then|also)\b/iu.test(text) &&
+    !/[\n;]|\b(?:and|then|also|why|best|design|bug|error|fail\w*|crash\w*)\b|(?<![\p{L}])(?:a|pak|také|proč)(?![\p{L}])|chyb|padá|nefunguj|navrh|nejlep|špatně/iu.test(
+      text,
+    ) &&
     /^(?:what (?:is|does) |where (?:is|are) |define |translate |fix (?:a |the )?typo\b|list (?:the )?files\b|co (?:je|znamená) |kde (?:je|jsou) |přelož )/iu.test(
       text,
     )
