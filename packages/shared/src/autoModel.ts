@@ -610,7 +610,7 @@ export function resolveAutoModelSelection(
     );
 
   const current = input.current;
-  if (current && !isAutoModelSlug(current.model) && (!adaptive || previous === level)) {
+  if (current && !isAutoModelSlug(current.model)) {
     const provider = providers.find((entry) => entry.instanceId === current.instanceId);
     const tierIndex = tiers.findIndex((tier) =>
       tier.some((entry) => entry.driver === provider?.driver && entry.model === current.model),

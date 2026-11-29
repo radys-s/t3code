@@ -153,6 +153,31 @@ describe("resolveAutoModelSelection", () => {
     ).toBe("low");
   });
 
+  it("keeps an Adaptive thread on its account when the effort level changes", () => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const weeklyReset = inHours(100);
+    // A ranks first on a fresh route; the thread already runs on B.
+    const providers = [
+      withWeekly(claude("claudeAuto", 0), 10, weeklyReset),
+      withWeekly(claude("claudeAutoB", 30), 10, weeklyReset),
+    ];
+    const fresh = resolveAutoModelSelection({
+      selection,
+      providers,
+      now,
+      task: { text: "Resolve the race condition" },
+    });
+    const onB = resolveAutoModelSelection({
+      selection,
+      providers,
+      now,
+      current: { ...fresh!.selection, instanceId: ProviderInstanceId.make("claudeAutoB") },
+      task: { text: "Implement pagination" },
+    });
+    expect(onB).toMatchObject({ level: "medium", sticky: true });
+    expect(onB?.selection.instanceId).toBe("claudeAutoB");
+  });
+
   it("maps each level to its orchestrator model and effort, medium by default", () => {
     const providers = [claude("claudeAuto", 10)];
     expect(
