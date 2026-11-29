@@ -181,6 +181,20 @@ export function isAutoModelSelection(selection: ModelSelection | null | undefine
   return isAutoModelSlug(selection?.model) || stampedLevel(selection) !== undefined;
 }
 
+/**
+ * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
+ * file at launch (every driver except Claude). Kept short: it rides on every task turn.
+ */
+export function autoOrchestratorNote(level: AutoLevel): string {
+  const workers = { low: 1, medium: 2, high: 3 }[level];
+  return [
+    `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
+    "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
+    `Hand implementation, fact gathering and test runs to cheaper workers with delegate_task, one narrow brief each (goal, exact files, change, check command, done-when, "do not commit"), at most ${workers} at once. Edit yourself only when the change is under about 15 lines.`,
+    "Keep private code off free models. If an `auto` skill is installed, follow it.",
+  ].join(" ");
+}
+
 /** The Auto level a routed thread runs at, or undefined for a thread not on Auto. */
 export function routedAutoLevel(selection: ModelSelection | null | undefined) {
   return stampedLevel(selection);

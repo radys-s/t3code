@@ -482,6 +482,7 @@ function makeLocalCommandHarness(input: {
   readonly canForkWhileSourceRunning?: boolean;
   readonly exposesNativeTurnId?: boolean;
   readonly goalDriver?: "opencode" | "antigravity";
+  readonly driver?: "codex" | "claudeAgent" | "antigravity";
   readonly worktreePath?: string;
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
@@ -572,7 +573,9 @@ function makeLocalCommandHarness(input: {
   const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
     id: providerThreadId,
     driver: ProviderDriverKind.make(
-      input.nativeGoals === undefined ? "codex" : (input.goalDriver ?? "opencode"),
+      input.nativeGoals === undefined
+        ? (input.driver ?? "codex")
+        : (input.goalDriver ?? "opencode"),
     ),
     providerInstanceId: newInstanceId,
     providerSessionId: input.missingProviderSession === true ? null : providerSessionId,
@@ -2703,28 +2706,49 @@ effectIt.effect.each(
 );
 
 effectIt.effect.each([
-  { text: "Implement the change", autoLevel: "high", beforeImplementation: true },
-  { text: "Implement the change", autoLevel: "medium", beforeImplementation: false },
-  { text: "/goal all tests pass", autoLevel: "high", beforeImplementation: false },
+  {
+    text: "Implement the change",
+    autoLevel: "high",
+    driver: "claudeAgent",
+    plan: true,
+    note: false,
+  },
+  {
+    text: "Implement the change",
+    autoLevel: "medium",
+    driver: "claudeAgent",
+    plan: false,
+    note: false,
+  },
+  { text: "Implement the change", autoLevel: "high", driver: "codex", plan: true, note: true },
+  { text: "Implement the change", autoLevel: "medium", driver: "codex", plan: false, note: true },
+  {
+    text: "Implement the change",
+    autoLevel: "medium",
+    driver: "antigravity",
+    plan: false,
+    note: true,
+  },
+  { text: "Implement the change", autoLevel: undefined, driver: "codex", plan: false, note: false },
+  { text: "/goal all tests pass", autoLevel: "high", driver: "codex", plan: false, note: false },
 ] as const)(
-  "sends Auto planning guidance only on High task turns: $text, $autoLevel",
-  ({ text, autoLevel, beforeImplementation }) =>
+  "sends Auto guidance only on task turns: $text, $autoLevel, $driver",
+  ({ text, autoLevel, driver, plan, note }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text,
-        autoLevel,
+        driver,
+        ...(autoLevel === undefined ? {} : { autoLevel }),
         sideChat: { contextRun: "delivered" },
       });
       harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
       yield* harness.start;
       const turn = harness.startTurn.mock.calls[0]?.[0];
-      if (beforeImplementation) {
-        expect(turn?.message.text).toContain("Before implementation");
-        expect(turn?.message.text.endsWith(text)).toBe(true);
-        expect(turn?.inlineContextLength).toBeGreaterThan(0);
-      } else {
-        expect(turn?.message.text).toBe(text);
-      }
+      const sent = turn?.message.text ?? "";
+      expect(sent.includes("Before implementation")).toBe(plan);
+      expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
+      expect(sent.endsWith(text)).toBe(true);
+      if (!plan && !note) expect(sent).toBe(text);
     }),
 );
 
