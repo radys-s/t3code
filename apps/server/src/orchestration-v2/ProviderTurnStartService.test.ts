@@ -483,6 +483,7 @@ function makeLocalCommandHarness(input: {
   readonly exposesNativeTurnId?: boolean;
   readonly goalDriver?: "opencode" | "antigravity";
   readonly driver?: "codex" | "claudeAgent" | "antigravity";
+  readonly serverMessage?: boolean;
   readonly worktreePath?: string;
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
@@ -601,7 +602,8 @@ function makeLocalCommandHarness(input: {
     attachments: [],
     streaming: false,
     createdBy: input.createdBy ?? "user",
-    creationSource: input.createdBy === undefined ? "web" : "mcp",
+    creationSource:
+      input.serverMessage === true ? "server" : input.createdBy === undefined ? "web" : "mcp",
     ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
     createdAt: now,
     updatedAt: now,
@@ -2731,25 +2733,33 @@ effectIt.effect.each([
   },
   { text: "Implement the change", autoLevel: undefined, driver: "codex", plan: false, note: false },
   { text: "/goal all tests pass", autoLevel: "high", driver: "codex", plan: false, note: false },
-] as const)(
-  "sends Auto guidance only on task turns: $text, $autoLevel, $driver",
-  ({ text, autoLevel, driver, plan, note }) =>
-    Effect.gen(function* () {
-      const harness = makeLocalCommandHarness({
-        text,
-        driver,
-        ...(autoLevel === undefined ? {} : { autoLevel }),
-        sideChat: { contextRun: "delivered" },
-      });
-      harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
-      yield* harness.start;
-      const turn = harness.startTurn.mock.calls[0]?.[0];
-      const sent = turn?.message.text ?? "";
-      expect(sent.includes("Before implementation")).toBe(plan);
-      expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
-      expect(sent.endsWith(text)).toBe(true);
-      if (!plan && !note) expect(sent).toBe(text);
-    }),
+  {
+    text: "Continue where you left off.",
+    autoLevel: "high",
+    driver: "codex",
+    server: true,
+    plan: false,
+    note: true,
+  },
+] as const)("sends Auto guidance only on task turns: $text, $autoLevel, $driver", (row) =>
+  Effect.gen(function* () {
+    const { text, autoLevel, driver, plan, note } = row;
+    const harness = makeLocalCommandHarness({
+      text,
+      driver,
+      serverMessage: "server" in row,
+      ...(autoLevel === undefined ? {} : { autoLevel }),
+      sideChat: { contextRun: "delivered" },
+    });
+    harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+    yield* harness.start;
+    const turn = harness.startTurn.mock.calls[0]?.[0];
+    const sent = turn?.message.text ?? "";
+    expect(sent.includes("Before implementation")).toBe(plan);
+    expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
+    expect(sent.endsWith(text)).toBe(true);
+    if (!plan && !note) expect(sent).toBe(text);
+  }),
 );
 
 effectIt.effect.each(["before-start", "during-fork"] as const)(

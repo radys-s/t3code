@@ -2271,7 +2271,11 @@ export const layer: Layer.Layer<
         autoLevel !== undefined && taskTurn && session.driver !== "claudeAgent"
           ? autoOrchestratorNote(autoLevel)
           : "",
-        autoLevel === "high" && taskTurn
+        // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
+        autoLevel === "high" &&
+        taskTurn &&
+        (providerMessage.creationSource !== "server" ||
+          providerMessage.scheduledTaskId !== undefined)
           ? "Auto High: Before implementation, inspect the relevant context and share a brief plan with the intended changes, important risks, and how you will verify the result. If the user already approved a plan, follow it. Execute within the user's scope and current permissions. For a planning-only request, stop after the plan."
           : "",
       ]
