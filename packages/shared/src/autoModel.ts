@@ -17,6 +17,8 @@ import { exhaustedUsageWindow, usageWindowLimitsModel } from "./usageLimits.ts";
 const AUTO_MODEL_SLUG = "auto";
 /** Stamped on the model Auto picks, holding the level, so the thread stays on Auto. */
 const AUTO_OPTION_ID = "auto";
+const ADAPTIVE_MODEL_SLUG = "auto-adaptive";
+const ADAPTIVE_OPTION_ID = "autoAdaptive";
 const AUTO_LEVELS = ["low", "medium", "high"] as const;
 type AutoLevel = (typeof AUTO_LEVELS)[number];
 const DEFAULT_LEVEL: AutoLevel = "medium";
@@ -79,6 +81,7 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
       opencode("opencode/mimo-v2.6-flash-free", ""),
       grok("high"),
     ],
+    [codex("gpt-6-luna", "high")],
   ],
   medium: [
     [
@@ -179,16 +182,29 @@ const EFFORT_OPTION_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
  */
 export function isAutoModelSlug(slug: string | null | undefined): boolean {
   return (
-    slug === AUTO_MODEL_SLUG || AUTO_LEVELS.some((level) => slug === `${AUTO_MODEL_SLUG}-${level}`)
+    slug === AUTO_MODEL_SLUG ||
+    slug === ADAPTIVE_MODEL_SLUG ||
+    AUTO_LEVELS.some((level) => slug === `${AUTO_MODEL_SLUG}-${level}`)
   );
 }
 
-/** One picker row per level; every Claude provider lists them, so Auto needs no settings. */
-export const AUTO_LEVEL_MODELS: ReadonlyArray<{ readonly slug: string; readonly name: string }> =
-  AUTO_LEVELS.map((level) => ({
+/** The Auto rows appended to provider catalogs. */
+export const AUTO_LEVEL_MODELS = [
+  ...AUTO_LEVELS.map((level) => ({
     slug: `${AUTO_MODEL_SLUG}-${level}`,
     name: `Auto ${level[0]!.toUpperCase()}${level.slice(1)}`,
-  }));
+  })),
+  { slug: ADAPTIVE_MODEL_SLUG, name: "Auto Adaptive" },
+];
+
+export function isAdaptiveAutoSelection(selection: ModelSelection): boolean {
+  return (
+    selection.model === ADAPTIVE_MODEL_SLUG ||
+    (stampedLevel(selection) !== undefined &&
+      selection.options?.some(({ id, value }) => id === ADAPTIVE_OPTION_ID && value === true) ===
+        true)
+  );
+}
 
 function stampedLevel(selection: ModelSelection | null | undefined): AutoLevel | undefined {
   const value = selection?.options?.find((option) => option.id === AUTO_OPTION_ID)?.value;
@@ -210,7 +226,12 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
 ): T | ModelSelection {
   const level = stampedLevel(selection);
   return selection && level
-    ? { instanceId: selection.instanceId, model: `${AUTO_MODEL_SLUG}-${level}` }
+    ? {
+        instanceId: selection.instanceId,
+        model: isAdaptiveAutoSelection(selection)
+          ? ADAPTIVE_MODEL_SLUG
+          : `${AUTO_MODEL_SLUG}-${level}`,
+      }
     : selection;
 }
 
@@ -221,6 +242,41 @@ function autoLevelOf(selection: ModelSelection): AutoLevel {
   if (fixed) return fixed;
   const value = selection.options?.find((option) => option.id === "effort")?.value;
   return AUTO_LEVELS.find((level) => level === value) ?? DEFAULT_LEVEL;
+}
+
+interface AutoTask {
+  readonly text: string;
+  readonly hasAttachments?: boolean;
+}
+
+function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
+  const text = task.text.trim();
+  if (
+    !task.hasAttachments &&
+    /^(?:yes|ok(?:ay)?|go ahead|continue|proceed|keep going|ano|jo|jasně|pokračuj)[.! ]*$/iu.test(
+      text,
+    )
+  ) {
+    return previous ?? DEFAULT_LEVEL;
+  }
+  if (
+    /\b(?:architect(?:ure)?|redesign|migrat(?:e|ion)|race condition|deadlock|data loss|auth(?:entication|orization)?|security|permissions?|production|rollback|breaking change|cross[- ](?:service|platform)|orchestrat\w*|root cause)\b|architektur|migrac|oprávněn|bezpečnost|produkční/iu.test(
+      text,
+    )
+  ) {
+    return "high";
+  }
+  if (
+    !task.hasAttachments &&
+    text.length <= 160 &&
+    !/[\n;]|\b(?:and|then|also)\b/iu.test(text) &&
+    /^(?:what (?:is|does) |where (?:is|are) |define |translate |fix (?:a |the )?typo\b|list (?:the )?files\b|co (?:je|znamená) |kde (?:je|jsou) |přelož )/iu.test(
+      text,
+    )
+  ) {
+    return "low";
+  }
+  return DEFAULT_LEVEL;
 }
 
 /** Accounts whose 5-hour use differs by less than this many points count as equally far along. */
@@ -372,11 +428,16 @@ function toSelection(
   provider: ServerProvider,
   candidate: AutoCandidate,
   level: AutoLevel,
+  adaptive: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
     model: candidate.model,
-    options: [...(effortOptions(provider, candidate) ?? []), { id: AUTO_OPTION_ID, value: level }],
+    options: [
+      ...(effortOptions(provider, candidate) ?? []),
+      { id: AUTO_OPTION_ID, value: level },
+      ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
+    ],
   };
 }
 
@@ -520,6 +581,7 @@ export function resolveAutoModelSelection(
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly now: number;
     readonly current?: ModelSelection | null;
+    readonly task?: AutoTask;
     /**
      * Instances (and models) that just failed with a usage limit or no capacity, which the usage
      * report may not show yet. Auto skips them, the thread's current model included.
@@ -527,7 +589,13 @@ export function resolveAutoModelSelection(
     readonly blocked?: (instanceId: string, model: string, pool: string) => boolean;
   } & AutoBudgetInput,
 ): AutoResolution | null {
-  const level = autoLevelOf(input.selection);
+  const adaptive = isAdaptiveAutoSelection(input.selection);
+  const previous = stampedLevel(input.current) ?? stampedLevel(input.selection);
+  const level = adaptive
+    ? input.task
+      ? adaptiveLevel(input.task, previous)
+      : (previous ?? DEFAULT_LEVEL)
+    : autoLevelOf(input.selection);
   const tiers = AUTO_TIERS[level];
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
@@ -547,7 +615,7 @@ export function resolveAutoModelSelection(
     );
 
   const current = input.current;
-  if (current && !isAutoModelSlug(current.model)) {
+  if (current && !isAutoModelSlug(current.model) && (!adaptive || previous === level)) {
     const provider = providers.find((entry) => entry.instanceId === current.instanceId);
     const tierIndex = tiers.findIndex((tier) =>
       tier.some((entry) => entry.driver === provider?.driver && entry.model === current.model),
@@ -572,7 +640,7 @@ export function resolveAutoModelSelection(
       !betterHasRoom
     ) {
       return {
-        selection: toSelection(provider, candidate, level),
+        selection: toSelection(provider, candidate, level, adaptive),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -585,7 +653,7 @@ export function resolveAutoModelSelection(
       const best = bestOption(optionsIn(tier, allowOverCap), input.now, input);
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level),
+          selection: toSelection(best.provider, best.candidate, level, adaptive),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),

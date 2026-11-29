@@ -97,6 +97,52 @@ const routeTo = (providers: ReadonlyArray<ServerProvider>) =>
   resolveAutoModelSelection({ selection: auto(), providers, now })?.selection.instanceId;
 
 describe("resolveAutoModelSelection", () => {
+  it.each([
+    ["Fix the typo in README.md", false, "low"],
+    ["Co je inode?", false, "low"],
+    ["Translate this", true, "medium"],
+    ["Fix the typo and update the examples", false, "medium"],
+    ["Implement pagination", false, "medium"],
+    ["Design an architecture for background jobs", false, "high"],
+    ["Navrhni migraci databáze", false, "high"],
+  ] as const)("routes adaptive task %s to %s effort", (text, hasAttachments, expected) => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const route = resolveAutoModelSelection({
+      selection,
+      providers: [claude("claudeAuto", 10)],
+      now,
+      task: { text, hasAttachments },
+    });
+    expect(route?.level).toBe(expected);
+    expect(autoLevelSelection(route?.selection)).toEqual(selection);
+  });
+
+  it("keeps effort for continuations and retries and reclassifies new work", () => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const input = { providers: [claude("claudeAuto", 10)], now };
+    const high = resolveAutoModelSelection({
+      ...input,
+      selection,
+      task: { text: "Resolve the race condition" },
+    })?.selection;
+    expect(high).toBeDefined();
+    expect(resolveAutoModelSelection({ ...input, selection: high! })?.level).toBe("high");
+    const followup = { ...input, selection, current: high! };
+    expect(resolveAutoModelSelection({ ...followup, task: { text: "Continue." } })?.level).toBe(
+      "high",
+    );
+    expect(
+      resolveAutoModelSelection({ ...followup, task: { text: "Where is the README?" } })?.level,
+    ).toBe("low");
+    expect(
+      resolveAutoModelSelection({
+        ...followup,
+        selection: { ...selection, model: "auto-low" },
+        task: { text: "Resolve the race condition" },
+      })?.level,
+    ).toBe("low");
+  });
+
   it("maps each level to its orchestrator model and effort, medium by default", () => {
     const providers = [claude("claudeAuto", 10)];
     expect(
