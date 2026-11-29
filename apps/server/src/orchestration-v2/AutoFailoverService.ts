@@ -7,7 +7,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { autoQuotaPool, routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoQuotaPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -109,7 +109,9 @@ export function autoFailoverPlan(input: {
       messageId: MessageId.make(`auto-failover:${shell.id}:${runId}`),
       threadId: shell.id,
       // The Auto level row; routing replaces it with the next usable subscription.
-      modelSelection: { instanceId: shell.modelSelection.instanceId, model: `auto-${level}` },
+      modelSelection: isAdaptiveAutoSelection(shell.modelSelection)
+        ? shell.modelSelection
+        : { instanceId: shell.modelSelection.instanceId, model: `auto-${level}` },
       text: AUTO_FAILOVER_TEXT,
       attachments: [],
       createdBy: "agent",

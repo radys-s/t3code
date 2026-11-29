@@ -474,6 +474,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly autoLevel?: "high" | "medium";
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -550,7 +551,13 @@ function makeLocalCommandHarness(input: {
     threadId,
     ordinal: 2,
     providerInstanceId: newInstanceId,
-    modelSelection: { instanceId: newInstanceId, model: "gpt-5.4" },
+    modelSelection: {
+      instanceId: newInstanceId,
+      model: "gpt-5.4",
+      ...(input.autoLevel === undefined
+        ? {}
+        : { options: [{ id: "auto", value: input.autoLevel }] }),
+    },
     providerThreadId,
     userMessageId: messageId,
     rootNodeId,
@@ -2692,6 +2699,32 @@ effectIt.effect.each(
       harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
       yield* harness.start;
       expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("/goal all tests pass");
+    }),
+);
+
+effectIt.effect.each([
+  { text: "Implement the change", autoLevel: "high", beforeImplementation: true },
+  { text: "Implement the change", autoLevel: "medium", beforeImplementation: false },
+  { text: "/goal all tests pass", autoLevel: "high", beforeImplementation: false },
+] as const)(
+  "sends Auto planning guidance only on High task turns: $text, $autoLevel",
+  ({ text, autoLevel, beforeImplementation }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text,
+        autoLevel,
+        sideChat: { contextRun: "delivered" },
+      });
+      harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+      yield* harness.start;
+      const turn = harness.startTurn.mock.calls[0]?.[0];
+      if (beforeImplementation) {
+        expect(turn?.message.text).toContain("Before implementation");
+        expect(turn?.message.text.endsWith(text)).toBe(true);
+        expect(turn?.inlineContextLength).toBeGreaterThan(0);
+      } else {
+        expect(turn?.message.text).toBe(text);
+      }
     }),
 );
 

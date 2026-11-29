@@ -105,6 +105,18 @@ describe("autoFailoverPlan", () => {
     ).toBe(false);
   });
 
+  it("keeps Adaptive enabled and preserves its failed turn's effort", () => {
+    const thread = shell();
+    const modelSelection = {
+      ...thread.modelSelection,
+      options: [
+        { id: "auto", value: "high" },
+        { id: "autoAdaptive", value: true },
+      ],
+    };
+    expect(plan({ ...thread, modelSelection })?.command.modelSelection).toEqual(modelSelection);
+  });
+
   it("moves a hand-picked thread to Auto at the level its model implies", () => {
     const picked = (model: string) =>
       shell({ modelSelection: { instanceId: ProviderInstanceId.make("grok"), model } });

@@ -87,7 +87,11 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { isAutoModelSelection, resolveAutoModelSelection } from "@t3tools/shared/autoModel";
+import {
+  isAdaptiveAutoSelection,
+  isAutoModelSelection,
+  resolveAutoModelSelection,
+} from "@t3tools/shared/autoModel";
 import { autoTurnsToday, isAutoCoolingDown, recordAutoTurn } from "./AutoCooldown.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -17728,22 +17732,47 @@ const withAutoModelRouting = Effect.fn("OrchestratorV2.withAutoModelRouting")(fu
   const resolve = Effect.fn("OrchestratorV2.resolveAutoModel")(function* (
     command: OrchestrationV2ServerCommand,
   ) {
-    const selection = (command as { readonly modelSelection?: ModelSelection }).modelSelection;
-    if (!isAutoModelSelection(selection) || selection === undefined) {
+    const requested = (command as { readonly modelSelection?: ModelSelection }).modelSelection;
+    if (requested !== undefined && !isAutoModelSelection(requested)) {
       return { command, turn: undefined };
     }
+    const isTaskMessage =
+      command.type === "message.dispatch" &&
+      (command.creationSource !== "server" || command.scheduledTaskId !== undefined) &&
+      command.restartContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.deliveryIntent !== "steer" &&
+      command.guestMessageId === undefined &&
+      !isSlashCommand(command);
     const threadId = (command as { readonly threadId?: ThreadId }).threadId;
     const current =
-      threadId !== undefined && AUTO_STICKY_COMMANDS.has(command.type)
-        ? ((yield* orchestrator.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null)))
-            ?.modelSelection ?? null)
+      threadId !== undefined &&
+      ((requested !== undefined && AUTO_STICKY_COMMANDS.has(command.type)) ||
+        (requested === undefined && isTaskMessage))
+        ? ((yield* orchestrator
+            .getThreadRecords(threadId, [])
+            .pipe(Effect.orElseSucceed(() => null)))?.thread.modelSelection ?? null)
         : null;
+    const selection =
+      requested ?? (current && isAdaptiveAutoSelection(current) ? current : undefined);
+    if (selection === undefined) {
+      return { command, turn: undefined };
+    }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const task =
+      command.type === "delegated_task.request"
+        ? { text: command.task }
+        : command.type === "queued-run.edit" || isTaskMessage
+          ? { text: command.text, hasAttachments: (command.attachments?.length ?? 0) > 0 }
+          : undefined;
     const resolution = resolveAutoModelSelection({
       selection,
       providers: Option.isSome(registry) ? yield* registry.value.getProviders : [],
       now,
       current,
+      ...(task === undefined ? {} : { task }),
       blocked: (instanceId, _model, pool) => isAutoCoolingDown(instanceId, pool, now),
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
     });
