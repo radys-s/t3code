@@ -447,3 +447,10 @@ together ("Third-party quota reached", resets in 150 h). Both accounts are out u
 Dec 4-5. `autoQuotaPool` now maps Antigravity to `gemini` and `third-party` (daily budgets 10
 and 6), so one quota error benches the whole shared pool and the Limits tab no longer shows a
 fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
+
+## 2026-11-29: Route Auto effort per turn
+
+- Added Auto Adaptive to the Claude and Codex catalogs. The server estimates effort from the message and attachment presence, then applies the existing quota, cooldown, and candidate tiers. Fixed Auto selections remain explicit overrides. Adaptive continuations and quota failovers keep their prior effort.
+- Auto High sends planning guidance through the normal provider turn input. Native commands and native resumes retain their original prompts. The provider receives an instruction to plan before implementation, and thread permissions still govern execution.
+- Codex-only environments expose Auto through their live catalog. Eligible Codex models can use a ChatGPT Free login. Documented existing OpenCode and local Ollama worker options.
+- The control-read test caught an extra thread-shell query on messages that inherit their model. The router now reads only the thread record and passes that regression check. The picker browser suite passed 7 tests in Chromium. No live Free-account run or mobile simulator verification was performed.

@@ -73,6 +73,16 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
 
+## Auto effort
+
+Pick **Auto Adaptive** in the model picker to let T3 estimate effort for each message locally. Short, straightforward requests can use Low. Ambiguous work defaults to Medium. Tasks that mention risks such as migrations, permissions, or race conditions use High. Short confirmations and automatic failovers keep the previous effort. Pick **Auto Low**, **Auto Medium**, or **Auto High** to set the effort yourself.
+
+High asks the agent to inspect the relevant context and share a short plan before implementation. The agent can then proceed within the thread's permissions. Ask for a planning-only response if you want to review the plan before it starts.
+
+Auto chooses among available catalog models using live quota and cooldowns. On a machine with only Codex, connect your ChatGPT account or [use a Codex CLI login](./providers-codex.md#use-an-existing-codex-login). ChatGPT Free includes Codex with plan limits. Auto uses eligible models exposed by the account. [OpenAI plan details](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
+
+For delegated work, use a connected Codex account or an [OpenCode](./providers-opencode.md) instance that advertises a free model. OpenCode can also expose local Ollama models as explicitly selected workers. Free cloud providers receive the prompts and context their workers need. Use a local model for work that must stay on your machine. [OpenCode model configuration](https://opencode.ai/docs/models/)
+
 ## Machine bar
 
 On web and desktop windows wider than 768 px, a strip under the header shows each connected
