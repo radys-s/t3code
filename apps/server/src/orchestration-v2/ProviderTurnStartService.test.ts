@@ -2817,6 +2817,11 @@ effectIt.effect.each([
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
     expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);
     expect(sent.includes("Only after the user chooses the change")).toBe(mismatch);
+    expect(
+      sent.includes(
+        'After configuration succeeds, call t3_thread_send on the same thread with mode "queue"',
+      ),
+    ).toBe(mismatch);
     expect(sent.endsWith(text)).toBe(true);
     if (!plan && !note && !mismatch) expect(sent).toBe(text);
   }),
