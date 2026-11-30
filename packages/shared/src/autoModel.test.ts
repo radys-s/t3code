@@ -118,6 +118,10 @@ describe("resolveAutoModelSelection", () => {
     ["What is a race-condition?", false, "high"],
     ["Co je příčina pádu?", false, "medium"],
     ["what is the best way to design the sync layer?", false, "medium"],
+    ["auto high: what is a mutex", false, "high"],
+    ["Navrhni migraci databáze, auto low", false, "low"],
+    ["makej, auto max", false, "high"],
+    ["Fix the typo in auto-highlight.ts", false, "low"],
   ] as const)("routes adaptive task %s to %s effort", (text, hasAttachments, expected) => {
     const selection = { ...auto(), model: "auto-adaptive" };
     const route = resolveAutoModelSelection({

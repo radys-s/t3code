@@ -243,8 +243,13 @@ const APPROVAL_WORD =
   "(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)";
 const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s,.!]*$`, "iu");
 
+const EXPLICIT_LEVEL = /(?<![\p{L}-])auto[ -](low|medium|high|max)(?![\p{L}-])/iu;
+
 function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
   const text = task.text.trim();
+  // A named level ("auto high", "auto max" = high) beats the estimate, from the user or the agent.
+  const named = EXPLICIT_LEVEL.exec(text)?.[1]?.toLowerCase();
+  if (named) return AUTO_LEVELS.find((level) => level === named) ?? "high";
   // A short approval ("ano, pokračuj", "yes, go ahead") carries on at the level that planned it.
   if (!task.hasAttachments && text.length <= 40 && !text.includes("?") && APPROVAL.test(text)) {
     return previous ?? DEFAULT_LEVEL;
