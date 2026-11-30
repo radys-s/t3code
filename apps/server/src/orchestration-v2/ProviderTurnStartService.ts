@@ -2293,6 +2293,9 @@ export const layer: Layer.Layer<
         autoLevel !== undefined && !isAdaptiveAutoSelection(run.modelSelection) && newTaskTurn
           ? `Auto level: ${autoLevel}. Ask once per task with your native structured question tool, before substantial work, if the task clearly needs a different effort. Skip acknowledgments and explicit effort overrides. Give a concrete reason and offer "Use Auto <recommended level> for the next turn" and "Keep current effort". If they keep it, continue. Only after the user chooses the change, read this thread's current selection with t3_thread_configure. If its auto option still matches the original level and autoAdaptive is not true, use that tool with its instanceId and the chosen model slug (auto-low, auto-medium, or auto-high). After configuration succeeds, call t3_thread_send on the same thread with mode "queue" and one short message to continue the approved task at the new effort. Queue once and finish this turn without implementing the task. If queuing is unavailable or fails, report that the effort changed and ask the user to continue. If questions or configuration are unavailable, suggest the model picker briefly.`
           : "",
+        autoLevel !== undefined && isAdaptiveAutoSelection(run.modelSelection) && newTaskTurn
+          ? `Auto Adaptive routed this message to ${autoLevel} effort from a keyword estimate. If the message names no Auto level and the task clearly needs a different effort, do not ask: call t3_thread_send on the same thread with mode "queue" and one short message that starts with "Auto <level>:" (low, medium, or high) and asks to continue the task. Queue once and finish this turn without implementing the task. Otherwise work at this level.`
+          : "",
       ]
         .filter((part) => part !== "")
         .join("\n\n");

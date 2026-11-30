@@ -75,7 +75,7 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 
 ## Auto effort
 
-Pick **Auto Adaptive** in the model picker to let T3 estimate effort for each message locally. Short, straightforward requests can use Low. Ambiguous work defaults to Medium. Tasks that mention risks such as migrations, permissions, or race conditions use High. Short confirmations and automatic failovers keep the previous effort. Pick **Auto Low**, **Auto Medium**, or **Auto High** to set the effort yourself.
+Pick **Auto Adaptive** in the model picker to let T3 estimate effort for each message locally. Short, straightforward requests can use Low. Ambiguous work defaults to Medium. Tasks that mention risks such as migrations, permissions, or race conditions use High. Short confirmations and automatic failovers keep the previous effort. Name a level in the message, such as "auto high", to set it for that message. When the estimate is clearly wrong, the agent re-queues the task at the right level without asking. Pick **Auto Low**, **Auto Medium**, or **Auto High** to set the effort yourself.
 
 With a fixed Auto level, the agent may ask whether to switch when the task clearly calls for more or less effort. The question explains why and lets you keep your current level. After you accept, the agent queues the original task to continue at the new effort. If queuing fails, send a follow-up to continue. If the agent cannot update the setting, use the model picker.
 

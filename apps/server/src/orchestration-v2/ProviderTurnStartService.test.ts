@@ -2762,6 +2762,17 @@ effectIt.effect.each([
     plan: false,
     note: true,
     mismatch: false,
+    reroute: true,
+  },
+  {
+    text: "Continue where you left off.",
+    autoLevel: "medium",
+    adaptive: true,
+    driver: "codex",
+    server: true,
+    plan: false,
+    note: true,
+    mismatch: false,
   },
   {
     text: "Implement the change",
@@ -2822,6 +2833,7 @@ effectIt.effect.each([
         'After configuration succeeds, call t3_thread_send on the same thread with mode "queue"',
       ),
     ).toBe(mismatch);
+    expect(sent.includes("Auto Adaptive routed this message to")).toBe("reroute" in row);
     expect(sent.endsWith(text)).toBe(true);
     if (!plan && !note && !mismatch) expect(sent).toBe(text);
   }),
