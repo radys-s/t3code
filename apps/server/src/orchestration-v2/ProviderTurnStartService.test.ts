@@ -475,6 +475,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly autoLevel?: "high" | "medium";
+  readonly adaptive?: boolean;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -558,7 +559,12 @@ function makeLocalCommandHarness(input: {
       model: "gpt-5.4",
       ...(input.autoLevel === undefined
         ? {}
-        : { options: [{ id: "auto", value: input.autoLevel }] }),
+        : {
+            options: [
+              { id: "auto", value: input.autoLevel },
+              ...(input.adaptive === true ? [{ id: "autoAdaptive", value: true }] : []),
+            ],
+          }),
     },
     providerThreadId,
     userMessageId: messageId,
@@ -2714,6 +2720,7 @@ effectIt.effect.each([
     driver: "claudeAgent",
     plan: true,
     note: false,
+    mismatch: true,
   },
   {
     text: "Implement the change",
@@ -2721,18 +2728,66 @@ effectIt.effect.each([
     driver: "claudeAgent",
     plan: false,
     note: false,
+    mismatch: true,
   },
-  { text: "Implement the change", autoLevel: "high", driver: "codex", plan: true, note: true },
-  { text: "Implement the change", autoLevel: "medium", driver: "codex", plan: false, note: true },
+  {
+    text: "Implement the change",
+    autoLevel: "high",
+    driver: "codex",
+    plan: true,
+    note: true,
+    mismatch: true,
+  },
+  {
+    text: "Implement the change",
+    autoLevel: "medium",
+    driver: "codex",
+    plan: false,
+    note: true,
+    mismatch: true,
+  },
   {
     text: "Implement the change",
     autoLevel: "medium",
     driver: "antigravity",
     plan: false,
     note: true,
+    mismatch: true,
   },
-  { text: "Implement the change", autoLevel: undefined, driver: "codex", plan: false, note: false },
-  { text: "/goal all tests pass", autoLevel: "high", driver: "codex", plan: false, note: false },
+  {
+    text: "Implement the change",
+    autoLevel: "medium",
+    adaptive: true,
+    driver: "codex",
+    plan: false,
+    note: true,
+    mismatch: false,
+  },
+  {
+    text: "Implement the change",
+    autoLevel: undefined,
+    driver: "codex",
+    plan: false,
+    note: false,
+    mismatch: false,
+  },
+  {
+    text: "/goal all tests pass",
+    autoLevel: "high",
+    driver: "codex",
+    plan: false,
+    note: false,
+    mismatch: false,
+  },
+  {
+    text: "Run the report",
+    autoLevel: "medium",
+    driver: "codex",
+    scheduled: true,
+    plan: false,
+    note: true,
+    mismatch: false,
+  },
   {
     text: "Continue where you left off.",
     autoLevel: "high",
@@ -2740,15 +2795,18 @@ effectIt.effect.each([
     server: true,
     plan: false,
     note: true,
+    mismatch: false,
   },
 ] as const)("sends Auto guidance only on task turns: $text, $autoLevel, $driver", (row) =>
   Effect.gen(function* () {
-    const { text, autoLevel, driver, plan, note } = row;
+    const { text, autoLevel, driver, plan, note, mismatch } = row;
     const harness = makeLocalCommandHarness({
       text,
       driver,
+      ...("scheduled" in row ? { scheduledTaskId: ScheduledTaskId.make("auto-report") } : {}),
       serverMessage: "server" in row,
       ...(autoLevel === undefined ? {} : { autoLevel }),
+      ...("adaptive" in row ? { adaptive: row.adaptive } : {}),
       sideChat: { contextRun: "delivered" },
     });
     harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
@@ -2757,8 +2815,10 @@ effectIt.effect.each([
     const sent = turn?.message.text ?? "";
     expect(sent.includes("Before implementation")).toBe(plan);
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
+    expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);
+    expect(sent.includes("Only after the user chooses the change")).toBe(mismatch);
     expect(sent.endsWith(text)).toBe(true);
-    if (!plan && !note) expect(sent).toBe(text);
+    if (!plan && !note && !mismatch) expect(sent).toBe(text);
   }),
 );
 

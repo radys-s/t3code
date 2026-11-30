@@ -1,6 +1,10 @@
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { autoOrchestratorNote, routedAutoLevel } from "@t3tools/shared/autoModel";
+import {
+  autoOrchestratorNote,
+  isAdaptiveAutoSelection,
+  routedAutoLevel,
+} from "@t3tools/shared/autoModel";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -2266,6 +2270,14 @@ export const layer: Layer.Layer<
       const autoLevel = routedAutoLevel(run.modelSelection);
       const taskTurn =
         !resume && !slashCommand && !goalCommand && !isProviderCommand(providerMessage);
+      const newTaskTurn =
+        taskTurn &&
+        !manualResume &&
+        !noteContinuation &&
+        providerMessage.createdBy === "user" &&
+        providerMessage.creationSource !== "server" &&
+        providerMessage.scheduledTaskId === undefined &&
+        run.outputSchema === undefined;
       const planning = [
         // Claude gets the level and the Auto prompt in its system prompt; other drivers only here.
         autoLevel !== undefined && taskTurn && session.driver !== "claudeAgent"
@@ -2277,6 +2289,9 @@ export const layer: Layer.Layer<
         (providerMessage.creationSource !== "server" ||
           providerMessage.scheduledTaskId !== undefined)
           ? "Auto High: Before implementation, inspect the relevant context and share a brief plan with the intended changes, important risks, and how you will verify the result. If the user already approved a plan, follow it. Execute within the user's scope and current permissions. For a planning-only request, stop after the plan."
+          : "",
+        autoLevel !== undefined && !isAdaptiveAutoSelection(run.modelSelection) && newTaskTurn
+          ? `Auto level: ${autoLevel}. Ask once per task with your native structured question tool, before substantial work, if the task clearly needs a different effort. Skip acknowledgments and explicit effort overrides. Give a concrete reason and offer "Use Auto <recommended level> for the next turn" and "Keep current effort". If they keep it, continue. Only after the user chooses the change, read this thread's current selection with t3_thread_configure. If its auto option still matches the original level and autoAdaptive is not true, use that tool with its instanceId and the chosen model slug (auto-low, auto-medium, or auto-high). Confirm only on success and let the user continue on the new setting. If questions or configuration are unavailable, suggest the model picker briefly.`
           : "",
       ]
         .filter((part) => part !== "")

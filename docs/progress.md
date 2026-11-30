@@ -454,3 +454,9 @@ fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
 - Auto High sends planning guidance through the normal provider turn input. Native commands and native resumes retain their original prompts. The provider receives an instruction to plan before implementation, and thread permissions still govern execution.
 - Codex-only environments expose Auto through their live catalog. Eligible Codex models can use a ChatGPT Free login. Documented existing OpenCode and local Ollama worker options.
 - The control-read test caught an extra thread-shell query on messages that inherit their model. The router now reads only the thread record and passes that regression check. The picker browser suite passed 7 tests in Chromium. No live Free-account run or mobile simulator verification was performed.
+
+## 2026-11-30: Offer an effort change on fixed Auto turns
+
+- Fixed Auto can ask a structured question when a new user task clearly needs a different effort. It gives one reason, offers to keep the current effort, and uses the existing thread configuration tool after explicit acceptance. The model picker is the fallback.
+- The guidance skips Adaptive, automated messages, scheduled runs, structured-output runs, commands and resumes. Reused the existing question surface and permission checks without adding a client or RPC.
+- Turn-start tests cover delivery on Claude, Codex and Antigravity and exclusions for Adaptive, scheduled jobs and continuations. The changed-file suite passed all 112 tests, and the focused configuration permission test passed. Live provider compliance remains to be checked.
