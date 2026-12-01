@@ -36,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -3170,6 +3171,74 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.include(updateRequired.message, "v2.1.302");
         assert.include(updateRequired.message, "2.1.321");
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("an Auto thread hands worker tasks to non-Claude models only", () =>
+    Effect.gen(function* () {
+      const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const autoSelection = {
+        instanceId: codexInstanceId,
+        model: "gpt-5.4",
+        options: [{ id: "auto", value: "medium" }],
+      };
+      const delegateFrom = (modelSelection: typeof autoSelection | undefined) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Write the tests.",
+              target: { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" },
+              mode: "async",
+              clientRequestId: `delegate-auto-claude-${modelSelection === undefined}`,
+            })
+            .pipe(Effect.exit);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorService.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: () =>
+                      Effect.succeed(
+                        modelSelection === undefined
+                          ? parentProjection([])
+                          : parentProjection([], modelSelection),
+                      ),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                  }),
+                  ServerSettings.layerTest(),
+                  providerRegistryLayer([
+                    providerSnapshot({
+                      instanceId: codexInstanceId,
+                      driver: ProviderDriverKind.make("codex"),
+                      model: "gpt-5.4",
+                    }),
+                    providerSnapshot({
+                      instanceId: claudeInstanceId,
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      model: "claude-haiku-5-5",
+                    }),
+                  ]),
+                  adapterRegistryLayer([codexInstanceId, claudeInstanceId]),
+                  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+      const refusal = "Auto threads keep Claude as the orchestrator";
+      const failureText = (exit: Exit.Exit<unknown, unknown>) =>
+        Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+
+      assert.include(failureText(yield* delegateFrom(autoSelection)), refusal);
+      assert.notInclude(failureText(yield* delegateFrom(undefined)), refusal);
     }),
   );
 
