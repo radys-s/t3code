@@ -2981,16 +2981,18 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      // Auto spends Claude quota on orchestration; cheap models do the delegated work.
+      // Auto spends Claude and Codex quota on orchestration; cheap models do the delegated work.
+      const targetDriver = providers.find(
+        (provider) => provider.instanceId === target.modelSelection.instanceId,
+      )?.driver;
       if (
         !isRetryOfAcceptedDelegation &&
         isAutoModelSelection(parent.thread.modelSelection) &&
-        providers.find((provider) => provider.instanceId === target.modelSelection.instanceId)
-          ?.driver === "claudeAgent"
+        (targetDriver === "claudeAgent" || targetDriver === "codex")
       ) {
         return yield* failure(
           "invalid_request",
-          "Auto threads keep Claude as the orchestrator. Delegate to a non-Claude worker: opencode free models for public code, antigravity gemini-4-hydrogen or codex gpt-6-luna for private code. If none can do it, do the piece yourself.",
+          "Auto threads keep Claude and Codex as orchestrators. Delegate to a worker: opencode free models for public code, antigravity gemini-4-hydrogen for private code. If none can do it, do the piece yourself.",
         );
       }
       const runtimeMode = yield* resolveRuntimeMode(

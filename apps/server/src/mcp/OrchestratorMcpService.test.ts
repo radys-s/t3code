@@ -3174,7 +3174,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("an Auto thread hands worker tasks to non-Claude models only", () =>
+  it.effect("an Auto thread hands worker tasks to neither Claude nor Codex", () =>
     Effect.gen(function* () {
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
       const autoSelection = {
@@ -3182,15 +3182,21 @@ describe("OrchestratorMcpService provider resolution", () => {
         model: "gpt-5.4",
         options: [{ id: "auto", value: "medium" }],
       };
-      const delegateFrom = (modelSelection: typeof autoSelection | undefined) =>
+      const delegateFrom = (
+        modelSelection: typeof autoSelection | undefined,
+        target: { readonly providerInstanceId: ProviderInstanceId; readonly model: string } = {
+          providerInstanceId: claudeInstanceId,
+          model: "claude-haiku-5-5",
+        },
+      ) =>
         Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service
             .delegateTask(scope, {
               task: "Write the tests.",
-              target: { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" },
+              target,
               mode: "async",
-              clientRequestId: `delegate-auto-claude-${modelSelection === undefined}`,
+              clientRequestId: `delegate-auto-${target.model}-${modelSelection === undefined}`,
             })
             .pipe(Effect.exit);
         }).pipe(
@@ -3233,11 +3239,20 @@ describe("OrchestratorMcpService provider resolution", () => {
             ),
           ),
         );
-      const refusal = "Auto threads keep Claude as the orchestrator";
+      const refusal = "Auto threads keep Claude and Codex as orchestrators";
       const failureText = (exit: Exit.Exit<unknown, unknown>) =>
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
 
       assert.include(failureText(yield* delegateFrom(autoSelection)), refusal);
+      assert.include(
+        failureText(
+          yield* delegateFrom(autoSelection, {
+            providerInstanceId: codexInstanceId,
+            model: "gpt-5.4",
+          }),
+        ),
+        refusal,
+      );
       assert.notInclude(failureText(yield* delegateFrom(undefined)), refusal);
     }),
   );
