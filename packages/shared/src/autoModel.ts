@@ -200,7 +200,7 @@ export function autoOrchestratorNote(level: AutoLevel): string {
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
     "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
-    `Own design, planning, decisions, and quick work yourself. Use delegate_task only when a separate, checkable brief is worth the handoff, such as substantial implementation or independent verification. Start with zero workers and add only what the task needs, at most ${workers} at once.`,
+    `Own design, planning, decisions, and quick work yourself. Start with zero workers, then use delegate_task for tests of specified behavior, sweeps over many unread files, the same edit in 3+ places, implementation over ~40 lines with a named check, and independent verification. Run independent pieces in parallel, at most ${workers} at once.`,
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }
