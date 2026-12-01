@@ -10,11 +10,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
+  autoDailyCap,
   autoLevelSelection,
   autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
   isAutoModelSlug,
+  pickAutoWorker,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
 
@@ -1140,5 +1142,145 @@ describe("resolveAutoModelSelection", () => {
     expect(autoQuotaPool("antigravity", "claude-sonnet-4-6")).toBe("third-party");
     expect(autoQuotaPool("antigravity", "gpt-oss-120b-medium")).toBe("third-party");
     expect(autoQuotaPool("codex", "gpt-6.2-sol")).toBe("*");
+  });
+});
+
+describe("pickAutoWorker", () => {
+  const workModel = (slug: string) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  });
+  const opencodeProvider = (id: string, slugs: ReadonlyArray<string>): ServerProvider =>
+    ({
+      ...claude(id, 0, false),
+      driver: ProviderDriverKind.make("opencode"),
+      models: slugs.map(workModel),
+      usageLimits: undefined,
+    }) as unknown as ServerProvider;
+  const antigravityProvider = (
+    id: string,
+    slugs: ReadonlyArray<string> = ["gemini-4-hydrogen"],
+  ): ServerProvider =>
+    ({
+      ...claude(id, 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: slugs.map(workModel),
+      usageLimits: undefined,
+    }) as unknown as ServerProvider;
+  const turnsFrom =
+    (turns: Record<string, number>) =>
+    (instanceId: string, pool: string): number =>
+      turns[`${instanceId}|${pool}`] ?? 0;
+  const never = () => false;
+
+  it("returns a named opencode model that still has budget", () => {
+    const providers = [
+      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+    ];
+    // The other model is less used, but the named one has room, so the pick stays as named.
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/big-pickle": 20,
+          "free|opencode/deepseek-v4.1-flash-free": 0,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
+  });
+
+  it("moves a named opencode model at its daily cap to the model with the most budget left", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/big-pickle",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/beam-free",
+      ]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/big-pickle": 100,
+          "free|opencode/deepseek-v4.1-flash-free": 40,
+          "free|opencode/beam-free": 10,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/beam-free" });
+  });
+
+  it("moves off a named opencode model that is blocked", () => {
+    const providers = [
+      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (instanceId, pool) => instanceId === "free" && pool === "opencode/big-pickle",
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
+  });
+
+  it("picks the Antigravity account with the most Hydrogen budget left when no target is named", () => {
+    const providers = [antigravityProvider("agyA"), antigravityProvider("agyB")];
+    expect(
+      pickAutoWorker({
+        providers,
+        now,
+        turnsToday: turnsFrom({ "agyA|gemini": 5, "agyB|gemini": 2 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "agyB", model: "gemini-4-hydrogen" });
+  });
+
+  it("returns null for a requested orchestrator instance", () => {
+    const providers = [claude("claudeAuto", 10), opencodeProvider("free", ["opencode/big-pickle"])];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "claudeAuto", model: "claude-opus-5-5" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: never,
+      }),
+    ).toBeNull();
+  });
+
+  it("returns null when every candidate is out of budget", () => {
+    const providers = [
+      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/big-pickle": 100,
+          "free|opencode/deepseek-v4.1-flash-free": 100,
+        }),
+        blocked: never,
+      }),
+    ).toBeNull();
+  });
+
+  it("maps each driver and model to its daily turn cap", () => {
+    expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
+    expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
+    expect(autoDailyCap("opencode", "opencode/big-pickle")).toBe(100);
+    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(1000);
+    expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
+    expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
   });
 });

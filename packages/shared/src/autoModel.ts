@@ -100,6 +100,10 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
 export function autoQuotaPool(driver: string, model: string): string {
   // Claude has one-model weekly windows (`seven_day_<model>`); a "*" bench still covers the account.
   if (driver === "claudeAgent") return model;
+  if (driver === "opencode") {
+    if (/^openrouter\/.*:free$/.test(model)) return "openrouter";
+    return isOpencodeFreeModel(model) ? model : "*";
+  }
   if (driver !== "antigravity") return "*";
   // Measured 2026-11-28: Hydrogen and Flash fail together with "Individual quota reached";
   // GPT-OSS and the Claude 4.6 models together with "Third-party quota reached".
@@ -141,7 +145,24 @@ function withoutAutoWindows(provider: ServerProvider): ServerProvider {
 export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
   gemini: 10,
   "third-party": 6,
+  // OpenRouter `:free` models share 1000 requests a day once $10 was ever bought.
+  openrouter: 1000,
 };
+
+/**
+ * OpenCode's free models publish no limits; this soft daily budget per model spreads worker
+ * jobs across them, and a real limit error benches the model until it resets.
+ */
+const OPENCODE_FREE_DAILY_TURNS = 100;
+
+function isOpencodeFreeModel(model: string): boolean {
+  // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
+  return (
+    /^opencode\/.*-free$/.test(model) ||
+    model === "opencode/big-pickle" ||
+    /^openrouter\/.*:free$/.test(model)
+  );
+}
 
 /** The option IDs each driver uses for reasoning effort (first matching descriptor wins). */
 const EFFORT_OPTION_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
@@ -474,7 +495,77 @@ function hoursLeftToday(now: number): number {
 }
 
 function dailyCap(provider: ServerProvider, model: string): number | undefined {
-  return AUTO_DAILY_TURN_CAPS[autoQuotaPool(provider.driver, model)];
+  return autoDailyCap(provider.driver, model);
+}
+
+/** Auto's own daily turn budget for a model, or undefined when its usage report suffices. */
+export function autoDailyCap(driver: string, model: string): number | undefined {
+  const pool = autoQuotaPool(driver, model);
+  if (driver === "opencode" && pool === model) return OPENCODE_FREE_DAILY_TURNS;
+  return AUTO_DAILY_TURN_CAPS[pool];
+}
+
+/** Drivers whose models do Auto's delegated work; Claude and Codex only orchestrate. */
+export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set(["opencode", "antigravity"]);
+
+/** The model Auto uses for private-code workers. */
+const PRIVATE_WORKER_MODEL = "gemini-4-hydrogen";
+
+export interface AutoWorkerPick {
+  readonly instanceId: string;
+  readonly model: string;
+}
+
+/**
+ * Which worker a delegated task from an Auto thread runs on. A named worker with budget left
+ * runs as named. One that is out of budget or benched moves to the model of the same driver
+ * with the most budget left (another OpenCode free model, or the other Antigravity account).
+ * With no target, the private-code worker with the most room. Null when nothing has room.
+ */
+export function pickAutoWorker(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  /** The worker driver to pick from; defaults to the requested instance's, else Antigravity. */
+  readonly driver?: string;
+  readonly requested?: { readonly instanceId?: string; readonly model?: string };
+  readonly now: number;
+  readonly turnsToday: (instanceId: string, pool: string) => number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+}): AutoWorkerPick | null {
+  const requestedProvider = input.providers.find(
+    (provider) => provider.instanceId === input.requested?.instanceId,
+  );
+  const driver = input.driver ?? requestedProvider?.driver ?? "antigravity";
+  if (!AUTO_WORKER_DRIVERS.has(driver)) return null;
+  const wantedModel =
+    input.requested?.model ?? (driver === "antigravity" ? PRIVATE_WORKER_MODEL : undefined);
+  const candidates = input.providers
+    .filter((provider) => provider.driver === driver)
+    .flatMap((provider) =>
+      provider.models
+        .map((model) => model.slug)
+        .filter(
+          (slug) =>
+            (driver === "opencode"
+              ? isOpencodeFreeModel(slug)
+              : slug === (wantedModel ?? PRIVATE_WORKER_MODEL)) &&
+            usable(provider, slug, input.now),
+        )
+        .map((model) => {
+          const pool = autoQuotaPool(driver, model);
+          const cap = autoDailyCap(driver, model) ?? Number.POSITIVE_INFINITY;
+          const left = cap - input.turnsToday(provider.instanceId, pool);
+          return { instanceId: provider.instanceId, model, pool, left: left / cap };
+        }),
+    )
+    .filter((c) => c.left > 0 && !input.blocked(c.instanceId, c.pool));
+  const named = candidates.find(
+    (c) =>
+      c.model === input.requested?.model &&
+      (input.requested?.instanceId === undefined || c.instanceId === input.requested.instanceId),
+  );
+  if (named) return { instanceId: named.instanceId, model: named.model };
+  const best = [...candidates].sort((a, b) => b.left - a.left)[0];
+  return best ? { instanceId: best.instanceId, model: best.model } : null;
 }
 
 function overDailyCap(provider: ServerProvider, model: string, budget: AutoBudgetInput): boolean {
