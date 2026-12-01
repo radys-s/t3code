@@ -4,8 +4,8 @@ import * as NodePath from "node:path";
 
 import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
-  AUTO_DAILY_TURN_CAPS,
   AUTO_WINDOW_ID_PREFIX,
+  autoDailyCap,
   autoQuotaPool,
   localDayStartMs,
 } from "@t3tools/shared/autoModel";
@@ -130,17 +130,22 @@ function cooldownUntil(instanceId: string, pool: string, nowMs: number): number 
 }
 
 /**
- * Antigravity reports no usage, so the Limits tab showed nothing for it. These windows show
- * what Auto knows instead: a pool out of quota until its reset, or today's turns against the
- * daily budget. Informational only: ids start with `AUTO_WINDOW_ID_PREFIX`, which routing skips.
+ * Antigravity and OpenCode's free models report no usage, so the Limits tab showed nothing for
+ * them. These windows show
+ * what Auto knows instead: a pool out of quota until its reset, or today's turns (orchestrator
+ * and worker) against the daily budget. Informational only: ids start with `AUTO_WINDOW_ID_PREFIX`, which routing skips.
  */
 function autoBudgetWindows(provider: ServerProvider, nowMs: number): ServerProviderUsageWindow[] {
   const tomorrow = localDayStartMs(nowMs) + 24 * 60 * 60_000;
-  return Object.entries(AUTO_DAILY_TURN_CAPS).flatMap(([pool, cap]) => {
+  const pools = new Map<string, number>();
+  for (const { slug } of provider.models) {
+    const cap = autoDailyCap(provider.driver, slug);
+    if (cap !== undefined) pools.set(autoQuotaPool(provider.driver, slug), cap);
+  }
+  return [...pools].flatMap(([pool, cap]) => {
     const modelIds = provider.models
       .map((model) => model.slug)
       .filter((slug) => autoQuotaPool(provider.driver, slug) === pool);
-    if (modelIds.length === 0) return [];
     const label = POOL_LABELS[pool] ?? pool;
     const out = cooldownUntil(provider.instanceId, pool, nowMs);
     if (out !== undefined) {
@@ -169,13 +174,13 @@ function autoBudgetWindows(provider: ServerProvider, nowMs: number): ServerProvi
   });
 }
 
-/** Adds the Auto windows to Antigravity providers for clients (the Limits tab). */
+/** Adds the Auto windows to Antigravity and OpenCode providers for clients (the Limits tab). */
 export function withAutoBudgetWindows(
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
 ): ReadonlyArray<ServerProvider> {
   return providers.map((provider) => {
-    if (provider.driver !== "antigravity") return provider;
+    if (provider.driver !== "antigravity" && provider.driver !== "opencode") return provider;
     const windows = autoBudgetWindows(provider, nowMs);
     if (windows.length === 0) return provider;
     const own = (provider.usageLimits?.windows ?? []).filter(

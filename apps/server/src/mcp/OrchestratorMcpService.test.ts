@@ -65,6 +65,7 @@ import {
   OrchestratorProjectionError,
   OrchestratorThreadAboveModeLimitError,
 } from "../orchestration-v2/Orchestrator.ts";
+import { clearAutoCooldowns, recordAutoTurn } from "../orchestration-v2/AutoCooldown.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -3254,6 +3255,95 @@ describe("OrchestratorMcpService provider resolution", () => {
         refusal,
       );
       assert.notInclude(failureText(yield* delegateFrom(undefined)), refusal);
+    }),
+  );
+
+  it.effect("an Auto thread moves a worker out of budget to the free model with most left", () =>
+    Effect.gen(function* () {
+      const opencodeId = ProviderInstanceId.make("opencode");
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      clearAutoCooldowns();
+      for (let i = 0; i < 100; i++) recordAutoTurn("opencode", "opencode/big-pickle", nowMs);
+      const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
+      const freeModels = ["opencode/big-pickle", "opencode/beam-free"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      }));
+      const delegate = (target: OrchestratorMcpTarget | undefined) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Write the tests.",
+              ...(target === undefined ? {} : { target }),
+              mode: "async",
+              clientRequestId: `delegate-auto-budget-${dispatched.length}`,
+            })
+            .pipe(Effect.exit);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorService.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: () =>
+                      Effect.succeed(
+                        parentProjection([], {
+                          instanceId: codexInstanceId,
+                          model: "gpt-5.4",
+                          options: [{ id: "auto", value: "medium" }],
+                        }),
+                      ),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                    dispatch: (command: unknown) => {
+                      dispatched.push(command as (typeof dispatched)[number]);
+                      return Effect.die("stop after dispatch");
+                    },
+                  }),
+                  ServerSettings.layerTest(),
+                  providerRegistryLayer([
+                    providerSnapshot({
+                      instanceId: codexInstanceId,
+                      driver: ProviderDriverKind.make("codex"),
+                      model: "gpt-5.4",
+                    }),
+                    {
+                      ...providerSnapshot({
+                        instanceId: opencodeId,
+                        driver: ProviderDriverKind.make("opencode"),
+                      }),
+                      models: freeModels,
+                    },
+                    providerSnapshot({
+                      instanceId: antigravityId,
+                      driver: ProviderDriverKind.make("antigravity"),
+                      model: "gemini-4-hydrogen",
+                    }),
+                  ]),
+                  adapterRegistryLayer([codexInstanceId, opencodeId, antigravityId]),
+                  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      yield* delegate({ providerInstanceId: opencodeId, model: "opencode/big-pickle" });
+      yield* delegate(undefined);
+      clearAutoCooldowns();
+      assert.deepEqual(
+        dispatched.map((command) => command.modelSelection?.model),
+        ["opencode/beam-free", "gemini-4-hydrogen"],
+      );
     }),
   );
 

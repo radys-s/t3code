@@ -66,8 +66,14 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
-import { isAutoModelSelection } from "@t3tools/shared/autoModel";
+import {
+  AUTO_WORKER_DRIVERS,
+  autoQuotaPool,
+  isAutoModelSelection,
+  pickAutoWorker,
+} from "@t3tools/shared/autoModel";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -91,6 +97,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import {
+  autoTurnsToday,
+  isAutoCoolingDown,
+  recordAutoTurn,
+} from "../orchestration-v2/AutoCooldown.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1706,6 +1717,66 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /**
+   * The worker an Auto thread's delegated task runs on: a named worker out of budget or benched
+   * moves to the one with the most budget left, and no target picks the private-code worker.
+   * Claude and Codex targets pass through so the refusal below names the fix.
+   */
+  const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
+    target: OrchestratorMcpTarget | undefined,
+    providers: ReadonlyArray<ServerProvider>,
+    projectId: OrchestrationV2ThreadProjection["thread"]["projectId"],
+  ) {
+    const named = providers.find((provider) => provider.instanceId === target?.providerInstanceId);
+    // An unknown instance or a bare model keeps its own error from resolveTarget.
+    if (target?.providerInstanceId !== undefined && named === undefined) return target;
+    if (target?.providerInstanceId === undefined && target?.model !== undefined) return target;
+    const driver = named?.driver ?? target?.driverKind ?? "antigravity";
+    if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
+    const enabled: Array<ServerProvider> = [];
+    for (const provider of providers) {
+      if (
+        provider.driver === driver &&
+        (yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId,
+          instanceId: provider.instanceId,
+        }))
+      ) {
+        enabled.push(provider);
+      }
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const pick = pickAutoWorker({
+      providers: enabled,
+      driver,
+      ...(target?.providerInstanceId === undefined
+        ? {}
+        : {
+            requested: {
+              instanceId: target.providerInstanceId,
+              ...(target.model === undefined ? {} : { model: target.model }),
+            },
+          }),
+      now,
+      turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+      blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+    });
+    if (pick === null) {
+      return yield* failure(
+        "provider_unavailable",
+        "Every Auto worker is out of today's budget or at a limit. Do the piece yourself.",
+      );
+    }
+    const { driverKind: _driverKind, ...rest } = target ?? {};
+    return {
+      ...rest,
+      providerInstanceId: ProviderInstanceId.make(pick.instanceId),
+      model: pick.model,
+      // Options were chosen for another model and may not apply to this one.
+      ...(pick.model !== target?.model && target?.options !== undefined ? { options: [] } : {}),
+    };
+  });
+
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
@@ -2973,9 +3044,14 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const autoParent = isAutoModelSelection(parent.thread.modelSelection);
+      const workerTarget =
+        autoParent && !isRetryOfAcceptedDelegation
+          ? yield* autoWorkerTarget(input.target, providers, parent.thread.projectId)
+          : input.target;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: workerTarget,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
@@ -2987,7 +3063,7 @@ const make = Effect.gen(function* () {
       )?.driver;
       if (
         !isRetryOfAcceptedDelegation &&
-        isAutoModelSelection(parent.thread.modelSelection) &&
+        autoParent &&
         (targetDriver === "claudeAgent" || targetDriver === "codex")
       ) {
         return yield* failure(
@@ -3103,6 +3179,13 @@ const make = Effect.gen(function* () {
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
+            );
+          }
+          if (autoParent && !isRetryOfAcceptedDelegation && targetDriver !== undefined) {
+            recordAutoTurn(
+              target.modelSelection.instanceId,
+              autoQuotaPool(targetDriver, target.modelSelection.model),
+              DateTime.toEpochMillis(yield* DateTime.now),
             );
           }
           const taskId = taskEvent.event.payload.id;

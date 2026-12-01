@@ -7,7 +7,13 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { autoBenchPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
+import {
+  AUTO_WORKER_DRIVERS,
+  autoBenchPool,
+  autoQuotaPool,
+  isAdaptiveAutoSelection,
+  routedAutoLevel,
+} from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -121,6 +127,34 @@ export function autoFailoverPlan(input: {
   };
 }
 
+/**
+ * Until when a delegated worker that just hit a limit stays benched, so the next delegate_task
+ * from an Auto thread picks another worker. Null for other threads and other failures.
+ */
+export function autoWorkerBenchUntil(input: {
+  readonly shell: OrchestrationV2ThreadShell;
+  readonly runId: RunId;
+  readonly driver: string | undefined;
+  readonly nowMs: number;
+}): number | null {
+  const { shell, nowMs } = input;
+  if (
+    shell.latestRunId !== input.runId ||
+    !isDelegatedAppThread(shell) ||
+    input.driver === undefined ||
+    !AUTO_WORKER_DRIVERS.has(input.driver)
+  )
+    return null;
+  const limited =
+    shell.lastErrorClass === "usage_limit" || LAPSED_PLAN_ERROR.test(shell.lastError ?? "");
+  if (!limited && !CAPACITY_CODES.has(shell.lastErrorCode ?? "")) return null;
+  const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
+  if (!limited) return nowMs + CAPACITY_COOLDOWN_MS;
+  return Number.isFinite(resetMs) && resetMs > nowMs
+    ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
+    : nowMs + LIMIT_COOLDOWN_MS;
+}
+
 /** The Auto level whose orchestrator is closest to a hand-picked model. */
 function impliedAutoLevel(model: string): "low" | "medium" | "high" {
   if (/astra/i.test(model)) return "high";
@@ -161,12 +195,18 @@ export const make = Effect.gen(function* () {
       if (shell === null) return;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const plan = autoFailoverPlan({ shell, runId, failedInstanceId, nowMs });
-      if (plan === null) return;
+      const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+      const failed = providers.find((p) => p.instanceId === failedInstanceId);
+      if (plan === null) {
+        const until = autoWorkerBenchUntil({ shell, runId, driver: failed?.driver, nowMs });
+        if (until !== null && failed) {
+          markAutoCooldown(failedInstanceId, until, autoQuotaPool(failed.driver, failedModel));
+        }
+        return;
+      }
       // Bench the instance either way, so the next message the user sends routes around it.
       // A usage limit benches only the exhausted pool where the provider says which one
       // (see autoBenchPool); anything else benches the whole instance.
-      const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
-      const failed = providers.find((p) => p.instanceId === plan.failedInstanceId);
       const pool = plan.modelLimit && failed ? autoBenchPool(failed, failedModel, nowMs) : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);
       // The same switch as resuming at reset: off means T3 sends nothing on its own.

@@ -21,7 +21,12 @@ import {
   recordAutoTurn,
   withAutoBudgetWindows,
 } from "./AutoCooldown.ts";
-import { admitFailover, autoFailoverPlan, MAX_FAILOVERS_PER_HOUR } from "./AutoFailoverService.ts";
+import {
+  admitFailover,
+  autoFailoverPlan,
+  autoWorkerBenchUntil,
+  MAX_FAILOVERS_PER_HOUR,
+} from "./AutoFailoverService.ts";
 
 const now = Date.parse("2026-11-14T20:00:00.000Z");
 const runId = RunId.make("run:thread:t1:ordinal:3");
@@ -278,5 +283,30 @@ describe("AutoCooldown", () => {
     // Applying it twice replaces the Auto windows instead of stacking them.
     const again = withAutoBudgetWindows(withAutoBudgetWindows([agy("agyA")], now), now);
     expect(again[0]!.usageLimits?.windows).toHaveLength(2);
+  });
+});
+
+describe("autoWorkerBenchUntil", () => {
+  const delegated = {
+    rootThreadId: ThreadId.make("parent"),
+    parentThreadId: ThreadId.make("parent"),
+    relationshipToParent: "subagent",
+  };
+  const worker = (overrides: Partial<Record<string, unknown>> = {}) =>
+    shell({ lineage: delegated, creationSource: "agent", ...overrides });
+  const bench = (s: OrchestrationV2ThreadShell, driver: string | undefined) =>
+    autoWorkerBenchUntil({ shell: s, runId, driver, nowMs: now });
+
+  it("benches a delegated worker that hit a limit until its reset", () => {
+    const resetAt = "2026-11-14T22:00:00.000Z";
+    expect(bench(worker({ usageLimitResetAt: resetAt }), "opencode")).toBe(Date.parse(resetAt));
+    expect(bench(worker(), "antigravity")).toBeGreaterThan(now);
+  });
+
+  it("leaves orchestrators, top-level threads and other failures alone", () => {
+    expect(bench(worker(), "claudeAgent")).toBeNull();
+    expect(bench(worker(), undefined)).toBeNull();
+    expect(bench(shell(), "opencode")).toBeNull();
+    expect(bench(worker({ lastErrorClass: "other", lastErrorCode: null }), "opencode")).toBeNull();
   });
 });
