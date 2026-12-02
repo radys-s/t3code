@@ -145,8 +145,8 @@ function withoutAutoWindows(provider: ServerProvider): ServerProvider {
 export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
   gemini: 10,
   "third-party": 6,
-  // OpenRouter `:free` models share 1000 requests a day once $10 was ever bought.
-  openrouter: 1000,
+  // Use the unfunded account's allowance as a shared worker-turn cap. A turn can make multiple requests.
+  openrouter: 50,
 };
 
 /**

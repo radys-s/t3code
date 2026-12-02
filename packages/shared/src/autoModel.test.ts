@@ -1275,11 +1275,32 @@ describe("pickAutoWorker", () => {
     ).toBeNull();
   });
 
+  it("uses a named OpenRouter free worker until the shared pool reaches its cap", () => {
+    const model = "openrouter/example/free-model:free";
+    const fallback = "opencode/big-pickle";
+    const input = {
+      providers: [
+        opencodeProvider("free", [model, "openrouter/example/other-model:free", fallback]),
+      ],
+      requested: { instanceId: "free", model },
+      now,
+      blocked: never,
+    };
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 49 }) })).toEqual({
+      instanceId: "free",
+      model,
+    });
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 50 }) })).toEqual({
+      instanceId: "free",
+      model: fallback,
+    });
+  });
+
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
     expect(autoDailyCap("opencode", "opencode/big-pickle")).toBe(100);
-    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(1000);
+    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(50);
     expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
     expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
   });
