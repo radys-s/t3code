@@ -221,7 +221,14 @@ export function autoOrchestratorNote(level: AutoLevel): string {
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
     "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
-    `Own design, planning, decisions, and quick work yourself. Start with zero workers, then use delegate_task for tests of specified behavior, sweeps over many unread files, the same edit in 3+ places, implementation over ~40 lines with a named check, and independent verification. Run independent pieces in parallel, at most ${workers} at once. Workers are opencode free models for public code and antigravity gemini-4-hydrogen for private code; never Claude or Codex, and never your native subagent tool.`,
+    "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
+    {
+      low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
+      medium:
+        "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
+      high: "Before implementation, split substantial work into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
+    }[level],
+    `Run independent pieces in parallel, at most ${workers} at once. Workers are OpenCode free models for public code and Antigravity Gemini Hydrogen for private code. Never use Claude, Codex, or native subagent tools for worker jobs.`,
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }
