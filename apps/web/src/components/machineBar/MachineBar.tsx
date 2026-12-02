@@ -3,7 +3,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import type { MachineStatus, ServerProvider } from "@t3tools/contracts";
 import { type MachineLimit, recommendNextMachine } from "@t3tools/shared/machineCapacity";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -49,21 +49,21 @@ function dotClassName(chip: MachineChip): string {
 function limitLabel(limit: MachineLimit, gt: Translate): string {
   switch (limit) {
     case "cap":
-      return gt("agent limit reached");
+      return gt`agent limit reached`;
     case "memory":
-      return gt("memory reserve reached");
+      return gt`memory reserve reached`;
     case "memoryPressure":
-      return gt("memory pressure");
+      return gt`memory pressure`;
     case "cpu":
-      return gt("CPU busy");
+      return gt`CPU busy`;
     case "io":
-      return gt("disk busy");
+      return gt`disk busy`;
   }
 }
 
 function waitReason(limits: ReadonlyArray<MachineLimit>, gt: Translate): string {
-  if (limits.length === 0) return gt("no data");
-  if (limits.every((limit) => limit === "cap" || limit === "memory")) return gt("all full");
+  if (limits.length === 0) return gt`no data`;
+  if (limits.every((limit) => limit === "cap" || limit === "memory")) return gt`all full`;
   return limits.map((limit) => limitLabel(limit, gt)).join(", ");
 }
 
@@ -81,14 +81,7 @@ function Percent({ value }: { readonly value: number | null }) {
 
 function AccountChip({ account }: { readonly account: AccountUsage }) {
   const gt = useGT();
-  const summary = gt(
-    "Claude {account}: {session} of the 5-hour window and {weekly} of the week used",
-    {
-      account: account.label,
-      session: account.session === null ? "–" : `${Math.round(account.session)}%`,
-      weekly: account.weekly === null ? "–" : `${Math.round(account.weekly)}%`,
-    },
-  );
+  const summary = gt`Claude ${{ account: account.label }}: ${{ session: account.session === null ? "–" : `${Math.round(account.session)}%` }} of the 5-hour window and ${{ weekly: account.weekly === null ? "–" : `${Math.round(account.weekly)}%` }} of the week used`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -141,11 +134,9 @@ function NextMachine({
     <div className="ml-auto min-w-0 truncate">
       {nextChip
         ? route
-          ? gt("Next → {machine} · Auto: {model}", { machine: nextChip.name, model: route.label })
-          : gt("Next → {machine}", { machine: nextChip.name })
-        : gt("Next → wait ({reason})", {
-            reason: waitReason(next.kind === "wait" ? next.limits : [], gt),
-          })}
+          ? gt`Next → ${{ machine: nextChip.name }} · Auto: ${{ model: route.label }}`
+          : gt`Next → ${{ machine: nextChip.name }}`
+        : gt`Next → wait (${{ reason: waitReason(next.kind === "wait" ? next.limits : [], gt) }})`}
     </div>
   );
 }
@@ -176,15 +167,10 @@ function MachineDetails({
   const cpu = [
     status.load === null
       ? null
-      : gt("load {one} · {five} · {fifteen} on {cores} cores", {
-          one: status.load[0].toFixed(2),
-          five: status.load[1].toFixed(2),
-          fifteen: status.load[2].toFixed(2),
-          cores: status.cores,
-        }),
+      : gt`load ${{ one: status.load[0].toFixed(2) }} · ${{ five: status.load[1].toFixed(2) }} · ${{ fifteen: status.load[2].toFixed(2) }} on ${{ cores: status.cores }} cores`,
     status.cpuUtilization === null
       ? null
-      : gt("{percent}% busy", { percent: Math.round(status.cpuUtilization * 100) }),
+      : gt`${{ percent: Math.round(status.cpuUtilization * 100) }}% busy`,
   ].filter((part) => part !== null);
   return (
     <div className="flex flex-col gap-2 text-xs">
@@ -195,64 +181,46 @@ function MachineDetails({
         ) : null}
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        <DetailRow label={gt("CPU")} value={cpu.join(" · ")} />
+        <DetailRow label={gt`CPU`} value={cpu.join(" · ")} />
         <DetailRow
-          label={gt("Memory")}
-          value={gt("{available} free of {total}", {
-            available: gigabytes(status.memory.availableBytes),
-            total: gigabytes(status.memory.totalBytes),
-          })}
+          label={gt`Memory`}
+          value={gt`${{ available: gigabytes(status.memory.availableBytes) }} free of ${{ total: gigabytes(status.memory.totalBytes) }}`}
         />
         {status.swap !== null && status.swap.totalBytes > 0 ? (
           <DetailRow
-            label={gt("Swap")}
-            value={gt("{used} used of {total}", {
-              used: gigabytes(status.swap.usedBytes),
-              total: gigabytes(status.swap.totalBytes),
-            })}
+            label={gt`Swap`}
+            value={gt`${{ used: gigabytes(status.swap.usedBytes) }} used of ${{ total: gigabytes(status.swap.totalBytes) }}`}
           />
         ) : null}
         {status.disk !== null ? (
           <DetailRow
-            label={gt("Disk")}
-            value={gt("{free} free of {total}", {
-              free: gigabytes(status.disk.freeBytes),
-              total: gigabytes(status.disk.totalBytes),
-            })}
+            label={gt`Disk`}
+            value={gt`${{ free: gigabytes(status.disk.freeBytes) }} free of ${{ total: gigabytes(status.disk.totalBytes) }}`}
           />
         ) : null}
         {status.pressure !== null ? (
           // The averages the room gates read: 1 minute for CPU and memory, 10 s for IO.
           <DetailRow
-            label={gt("Pressure")}
-            value={gt("CPU {cpu}% · memory {memory}% · IO {io}%", {
-              cpu: status.pressure.cpu.avg60.toFixed(0),
-              memory: status.pressure.memory.avg60.toFixed(0),
-              io: status.pressure.io.avg10.toFixed(0),
-            })}
+            label={gt`Pressure`}
+            value={gt`CPU ${{ cpu: status.pressure.cpu.avg60.toFixed(0) }}% · memory ${{ memory: status.pressure.memory.avg60.toFixed(0) }}% · IO ${{ io: status.pressure.io.avg10.toFixed(0) }}%`}
           />
         ) : null}
         {capacity !== null ? (
           <DetailRow
-            label={gt("Room")}
+            label={gt`Room`}
             value={
               capacity.more > 0
-                ? gt("{count, plural, one {# more agent} other {# more agents}}", {
-                    count: capacity.more,
-                  })
+                ? gt`${plural({ count: capacity.more }, { one: part`${{ count: capacity.more }} more agent`, other: part`${{ count: capacity.more }} more agents` })}`
                 : limitLabel(capacity.limit, gt)
             }
           />
         ) : null}
         <DetailRow
-          label={gt("Agent limit")}
+          label={gt`Agent limit`}
           value={
             status.maxWorkingAgents === null
-              ? gt("memory only")
-              : gt("{working} of {limit} working", {
-                  working: status.working,
-                  limit: status.maxWorkingAgents,
-                })
+              ? gt`memory only`
+              : gt`${{ working: status.working }} of ${{ limit: status.maxWorkingAgents }} working`
           }
         />
       </dl>
@@ -269,7 +237,7 @@ function MachineDetails({
               />
               <span className="min-w-0 flex-1 truncate text-foreground">{agent.title}</span>
               <span className="shrink-0 text-muted-foreground">
-                {agent.state === "working" ? gt("working") : gt("open")}
+                {agent.state === "working" ? gt`working` : gt`open`}
                 {agent.providerInstanceId === null
                   ? null
                   : ` · ${providerName(agent.providerInstanceId)}`}
@@ -278,15 +246,13 @@ function MachineDetails({
           ))}
           {status.working + status.open > status.agents.length ? (
             <li className="text-muted-foreground">
-              {gt("{count, plural, one {# more} other {# more}}", {
-                count: status.working + status.open - status.agents.length,
-              })}
+              {gt`${plural({ count: status.working + status.open - status.agents.length }, { one: part`${{ count: status.working + status.open - status.agents.length }} more`, other: part`${{ count: status.working + status.open - status.agents.length }} more` })}`}
             </li>
           ) : null}
         </ul>
       ) : (
         <p className="border-t border-border/60 pt-2 text-muted-foreground">
-          {gt("No agents are open.")}
+          {gt`No agents are open.`}
         </p>
       )}
     </div>
@@ -299,18 +265,9 @@ function MachineChipButton({ chip }: { readonly chip: MachineChip }) {
   const summary =
     status === null || capacity === null
       ? chip.loading
-        ? gt("{machine}: waiting for data", { machine: chip.name })
-        : gt("{machine}: offline or no data", { machine: chip.name })
-      : gt(
-          "{machine}: {working} working, {open} open, {free} free, {more, plural, =0 {no room for more agents} one {room for # more agent} other {room for # more agents}}",
-          {
-            machine: chip.name,
-            working: status.working,
-            open: status.open,
-            free: gigabytes(status.memory.availableBytes),
-            more: capacity.more,
-          },
-        );
+        ? gt`${{ machine: chip.name }}: waiting for data`
+        : gt`${{ machine: chip.name }}: offline or no data`
+      : gt`${{ machine: chip.name }}: ${{ working: status.working }} working, ${{ open: status.open }} open, ${{ free: gigabytes(status.memory.availableBytes) }} free, {more, plural, =0 {no room for more agents} one {room for # more agent} other {room for # more agents}}`;
   return (
     <Popover>
       <PopoverTrigger
@@ -329,7 +286,7 @@ function MachineChipButton({ chip }: { readonly chip: MachineChip }) {
         <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClassName(chip))} />
         {status === null || capacity === null ? (
           chip.loading ? null : (
-            <span>{gt("off")}</span>
+            <span>{gt`off`}</span>
           )
         ) : (
           <span>
@@ -343,9 +300,7 @@ function MachineChipButton({ chip }: { readonly chip: MachineChip }) {
       <PopoverPopup side="bottom" align="start" padding="compact" width="lg">
         {status === null ? (
           <p className="text-xs text-muted-foreground">
-            {chip.loading
-              ? summary
-              : gt("{machine} is offline or sent no data.", { machine: chip.name })}
+            {chip.loading ? summary : gt`${{ machine: chip.name }} is offline or sent no data.`}
           </p>
         ) : (
           <MachineDetails chip={chip} status={status} />
@@ -362,7 +317,7 @@ export function MachineBar() {
   const chips = machineChips(useAtomValue(machineEnvironmentsAtom), now);
   return (
     <div
-      aria-label={gt("Machines")}
+      aria-label={gt`Machines`}
       role="region"
       className="fixed inset-x-0 top-(--workspace-topbar-height) z-30 hidden h-(--machine-bar-height) items-center gap-4 overflow-hidden bg-background px-3 text-2xs text-muted-foreground md:flex"
       data-machine-bar

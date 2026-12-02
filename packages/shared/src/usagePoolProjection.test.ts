@@ -31,6 +31,7 @@ function pool(
     members: list,
     columns: list,
     remainingPercent: 0,
+    paceRemainingPercent: 0,
     usedPercent: 0,
     pace: null,
     resets: [],

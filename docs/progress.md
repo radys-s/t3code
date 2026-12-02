@@ -460,3 +460,8 @@ fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
 - Fixed Auto can ask a structured question when a new user task clearly needs a different effort. It gives one reason, offers to keep the current effort, and uses the existing thread configuration tool after explicit acceptance. The model picker is the fallback.
 - The guidance skips Adaptive, automated messages, scheduled runs, structured-output runs, commands and resumes. Reused the existing question surface and permission checks without adding a client or RPC.
 - Turn-start tests cover delivery on Claude, Codex and Antigravity and exclusions for Adaptive, scheduled jobs and continuations. The changed-file suite passed all 112 tests, and the focused configuration permission test passed. Live provider compliance remains to be checked.
+
+## 2026-12-02: Sync the fork with upstream main
+
+- Merged upstream through `0da2e6319a`. Preserved Auto routing, worker budgets, queued Auto edits, and local settlement policy while adopting upstream's Grok Build adapter and translation syntax.
+- Verified 279 focused Auto, provider, settlement, and thread-state tests, 119 MCP and pool-projection tests, 36 Chromium tests, mobile typechecking, and catalog checks across web, mobile, and desktop.

@@ -121,7 +121,7 @@ export function UsagePoolChart({
           width={width}
           height={HEIGHT}
           role="img"
-          aria-label={gt("{label}: pooled quota left, recorded and projected", { label })}
+          aria-label={gt`${{ label }}: pooled quota left, recorded and projected`}
           className="block overflow-visible text-2xs"
           onPointerMove={(event) => pick(event.clientX)}
           onPointerLeave={() => setHover(null)}
@@ -226,10 +226,9 @@ export function UsagePoolChart({
                 textAnchor="middle"
                 className="fill-foreground/80"
               >
-                {gt("Empty {time}", {
-                  time: formatTime(projection.poolEmpty),
-                  $context: "when the usage pool runs out",
-                })}
+                {gt({
+                  context: "when the usage pool runs out",
+                })`Empty ${{ time: formatTime(projection.poolEmpty) }}`}
               </text>
             </g>
           ) : null}
@@ -243,7 +242,7 @@ export function UsagePoolChart({
         >
           <div className="text-muted-foreground">
             {formatTime(hover.at)}
-            {hover.at > now ? ` · ${gt("projected", { $context: "a forecast value" })}` : ""}
+            {hover.at > now ? ` · ${gt({ context: "a forecast value" })`projected`}` : ""}
           </div>
           <div className="font-semibold text-foreground tabular-nums">
             {percent(hover.remaining)} of {percent(projection.capacity)}
