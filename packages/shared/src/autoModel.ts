@@ -226,9 +226,9 @@ export function autoOrchestratorNote(level: AutoLevel): string {
       low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
       medium:
         "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
-      high: "Before implementation, split substantial work into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
+      high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
     }[level],
-    `Run independent pieces in parallel, at most ${workers} at once. Workers are OpenCode free models for public code and Antigravity Gemini Hydrogen for private code. Never use Claude, Codex, or native subagent tools for worker jobs.`,
+    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers or antigravity for private-code workers. Auto will pick an eligible free OpenCode model or Gemini Hydrogen, respectively. Never use Claude, Codex, or native subagent tools for worker jobs.`,
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }

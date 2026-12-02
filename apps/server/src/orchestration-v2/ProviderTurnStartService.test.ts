@@ -2824,7 +2824,7 @@ effectIt.effect.each([
     yield* harness.start;
     const turn = harness.startTurn.mock.calls[0]?.[0];
     const sent = turn?.message.text ?? "";
-    expect(sent.includes("Before implementation")).toBe(plan);
+    expect(sent.includes("Auto High: Before implementation")).toBe(plan);
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
     expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);
     expect(sent.includes("Only after the user chooses the change")).toBe(mismatch);
