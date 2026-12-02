@@ -523,6 +523,7 @@ describe("web thread lineage ordering", () => {
     expect(selected.get(childB)?.id).toBe("still-running");
 
     const graph = deriveThreadRelationshipGraph({
+      environmentId: testEnvironmentId,
       threads: [],
       projection: {
         thread: {

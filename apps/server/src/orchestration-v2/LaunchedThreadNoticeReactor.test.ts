@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -52,6 +53,7 @@ const layerTest = LaunchedThreadNoticeReactor.layer.pipe(
       Layer.mock(ServerEnvironment.ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
     ),
   ),
+  Layer.provide(NodeCrypto.layerDigest),
 );
 
 const createThread = (
