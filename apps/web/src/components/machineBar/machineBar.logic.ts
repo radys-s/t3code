@@ -1,4 +1,4 @@
-import type { EnvironmentId, MachineStatus } from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES, type EnvironmentId, type MachineStatus } from "@t3tools/contracts";
 import { machineCapacity, type MachineCapacity } from "@t3tools/shared/machineCapacity";
 import type { LimitAccount } from "@t3tools/shared/usageLimits";
 
@@ -45,30 +45,48 @@ export function machineChips(
   return chips;
 }
 
+const CODEX_CHIP = "Cx";
+
 export interface AccountUsage {
   readonly key: string;
+  /** Short chip label: the Claude account letter, or "Cx" for Codex. */
   readonly label: string;
+  /** Spoken name, such as "Claude W" or "Codex". */
+  readonly name: string;
   /** Used percent of the 5-hour window. */
   readonly session: number | null;
   /** Used percent of the weekly window that covers every model. */
   readonly weekly: number | null;
 }
 
-/** Claude accounts as the Auto picker names them: "A", and "B" for an instance named "… B". */
-export function claudeAccountUsage(accounts: ReadonlyArray<LimitAccount>): AccountUsage[] {
+/** The subscriptions with a 5-hour and a weekly window: Claude accounts by letter, then Codex. */
+export function subscriptionUsage(accounts: ReadonlyArray<LimitAccount>): AccountUsage[] {
   return accounts
-    .filter((account) => account.driver === "claudeAgent")
+    .filter((account) => account.driver === "claudeAgent" || account.driver === "codex")
     .map((account) => {
       const used = (kind: "session" | "weekly") =>
         account.limits.windows.find(
-          (window) => window.kind === kind && (window.modelIds?.length ?? 0) === 0,
+          (window) =>
+            window.kind === kind &&
+            (window.modelIds?.length ?? 0) === 0 &&
+            // Claude's one-model weekly allowances are named `seven_day_<model>`.
+            !window.id.startsWith("seven_day_"),
         )?.usedPercent ?? null;
+      const letter = claudeAccountLetter(account.displayName ?? "");
+      const codex = account.driver === "codex";
+      const provider = PROVIDER_DISPLAY_NAMES[account.driver] ?? account.driver;
       return {
         key: account.key,
-        label: claudeAccountLetter(account.displayName ?? ""),
+        label: codex ? (letter === "A" ? CODEX_CHIP : `${CODEX_CHIP} ${letter}`) : letter,
+        name: codex && letter === "A" ? provider : `${provider} ${letter}`,
+        codex,
         session: used("session"),
         weekly: used("weekly"),
       };
     })
-    .toSorted((left, right) => left.label.localeCompare(right.label));
+    .toSorted(
+      (left, right) =>
+        Number(left.codex) - Number(right.codex) || left.label.localeCompare(right.label),
+    )
+    .map(({ codex: _codex, ...usage }) => usage);
 }

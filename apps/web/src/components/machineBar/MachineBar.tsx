@@ -16,7 +16,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   type AccountUsage,
-  claudeAccountUsage,
+  subscriptionUsage,
   type MachineChip,
   machineChips,
 } from "./machineBar.logic";
@@ -81,7 +81,7 @@ function Percent({ value }: { readonly value: number | null }) {
 
 function AccountChip({ account }: { readonly account: AccountUsage }) {
   const gt = useGT();
-  const summary = gt`Claude ${{ account: account.label }}: ${{ session: account.session === null ? "–" : `${Math.round(account.session)}%` }} of the 5-hour window and ${{ weekly: account.weekly === null ? "–" : `${Math.round(account.weekly)}%` }} of the week used`;
+  const summary = gt`${{ account: account.name }}: ${{ session: account.session === null ? "–" : `${Math.round(account.session)}%` }} of the 5-hour window and ${{ weekly: account.weekly === null ? "–" : `${Math.round(account.weekly)}%` }} of the week used`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -100,9 +100,9 @@ function AccountChip({ account }: { readonly account: AccountUsage }) {
 }
 
 // Usage limits ride on provider status pushes, so only this strip re-renders on them.
-function ClaudeAccounts() {
+function SubscriptionAccounts() {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const accounts = claudeAccountUsage(collectLimitAccounts(presentations));
+  const accounts = subscriptionUsage(collectLimitAccounts(presentations));
   if (accounts.length === 0) return null;
   return (
     <div className="hidden shrink-0 items-center gap-2.5 tabular-nums lg:flex">
@@ -327,7 +327,7 @@ export function MachineBar() {
           <MachineChipButton key={chip.key} chip={chip} />
         ))}
       </div>
-      <ClaudeAccounts />
+      <SubscriptionAccounts />
       <NextMachine chips={chips} now={now} />
     </div>
   );

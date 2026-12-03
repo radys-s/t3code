@@ -15,9 +15,9 @@ export interface AutoRoute {
   readonly label: string;
 }
 
-/** Claude instances are named "Auto" (account A) and "Auto B"; other providers keep their name. */
-export function claudeAccountLetter(displayName: string): "A" | "B" {
-  return /\bB$/.test(displayName) ? "B" : "A";
+/** Claude instances are named "Auto" (account A), "Auto B" or "ClaudeW": the trailing capital names the account. */
+export function claudeAccountLetter(displayName: string): string {
+  return /(?:\s|[a-z])([B-Z])$/.exec(displayName)?.[1] ?? "A";
 }
 
 /**
