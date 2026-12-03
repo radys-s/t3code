@@ -1331,6 +1331,49 @@ describe("pickAutoWorker", () => {
     });
   });
 
+  it("prioritizes OpenRouter free over Zen free when no model is requested", () => {
+    const openrouter = "openrouter/example/model:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({ "free|opencode/big-pickle": 0, "free|openrouter": 10 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: openrouter });
+  });
+
+  it("falls back to Zen free after OpenRouter allowance is exhausted when no model is requested", () => {
+    const openrouter = "openrouter/example/model:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({ "free|openrouter": 50 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
+  });
+
+  it("for an unavailable explicit OpenRouter model, prefers another OpenRouter worker over Zen", () => {
+    const requested = "openrouter/example/requested:free";
+    const otherOpenRouter = "openrouter/example/other:free";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("a", [requested, "opencode/big-pickle"]),
+          opencodeProvider("b", [otherOpenRouter]),
+        ],
+        requested: { instanceId: "a", model: requested },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (instanceId, pool) => instanceId === "a" && pool === "openrouter",
+      }),
+    ).toEqual({ instanceId: "b", model: otherOpenRouter });
+  });
+
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();

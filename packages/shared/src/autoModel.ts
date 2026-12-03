@@ -155,12 +155,16 @@ export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
  */
 const OPENCODE_FREE_DAILY_TURNS = 100;
 
+function isOpenRouterFreeModel(model: string): boolean {
+  return /^openrouter\/.*:free$/.test(model);
+}
+
 function isOpencodeFreeModel(model: string): boolean {
   // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
   return (
     /^opencode\/.*-free$/.test(model) ||
     model === "opencode/big-pickle" ||
-    /^openrouter\/.*:free$/.test(model)
+    isOpenRouterFreeModel(model)
   );
 }
 
@@ -545,6 +549,8 @@ export function pickAutoWorker(input: {
   if (!AUTO_WORKER_DRIVERS.has(driver)) return null;
   const wantedModel =
     input.requested?.model ?? (driver === "antigravity" ? PRIVATE_WORKER_MODEL : undefined);
+  const preferOpenRouter =
+    driver === "opencode" && (wantedModel === undefined || isOpenRouterFreeModel(wantedModel));
   const candidates = input.providers
     .filter((provider) => provider.driver === driver)
     .flatMap((provider) =>
@@ -560,12 +566,13 @@ export function pickAutoWorker(input: {
         .map((model) => {
           const pool = autoQuotaPool(driver, model);
           const cap = autoDailyCap(driver, model) ?? Number.POSITIVE_INFINITY;
-          const left = cap - input.turnsToday(provider.instanceId, pool);
-          return { instanceId: provider.instanceId, model, pool, left: left / cap };
+          const left = (cap - input.turnsToday(provider.instanceId, pool)) / cap;
+          const priority = preferOpenRouter && isOpenRouterFreeModel(model) ? 1 : 0;
+          return { instanceId: provider.instanceId, model, pool, left, priority };
         }),
     )
     .filter((c) => c.left > 0 && !input.blocked(c.instanceId, c.pool))
-    .sort((a, b) => b.left - a.left);
+    .sort((a, b) => b.priority - a.priority || b.left - a.left);
   const preferred = candidates.find(
     (c) =>
       (wantedModel === undefined || c.model === wantedModel) &&
