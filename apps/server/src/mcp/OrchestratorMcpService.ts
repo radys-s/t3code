@@ -71,6 +71,7 @@ import {
 import {
   AUTO_WORKER_DRIVERS,
   autoQuotaPool,
+  isAutoClaudeWorkerModel,
   isAutoModelSelection,
   pickAutoWorker,
 } from "@t3tools/shared/autoModel";
@@ -1777,7 +1778,8 @@ const make = Effect.gen(function* () {
   /**
    * The worker an Auto thread's delegated task runs on: a named worker out of budget or benched
    * moves to the one with the most budget left, and no target picks the private-code worker.
-   * Claude and Codex targets pass through so the refusal below names the fix.
+   * When that pool is empty, Claude Sonnet takes the job on weekly quota an account would
+   * otherwise lose. Codex, Opus and Fable targets pass through so the refusal below names the fix.
    */
   const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
     target: OrchestratorMcpTarget | undefined,
@@ -1802,11 +1804,18 @@ const make = Effect.gen(function* () {
     }
     const driver = named?.driver ?? target?.driverKind ?? "antigravity";
     if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
+    if (
+      driver === "claudeAgent" &&
+      target?.model !== undefined &&
+      !isAutoClaudeWorkerModel(target.model)
+    ) {
+      return target;
+    }
     const adapterIds = yield* loadOrchestrationCapableInstanceIds();
     const enabled: Array<ServerProvider> = [];
     for (const provider of providers) {
       if (
-        provider.driver === driver &&
+        AUTO_WORKER_DRIVERS.has(provider.driver) &&
         providerConstraints(provider, adapterIds.has(provider.instanceId)).length === 0 &&
         (yield* threadManagement.isProviderInstanceEnabledForProject({
           projectId,
@@ -1817,19 +1826,25 @@ const make = Effect.gen(function* () {
       }
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const pick = pickAutoWorker({
-      providers: enabled,
-      driver,
-      requested: {
+    const pickFrom = (
+      pickDriver: string,
+      requested: { readonly instanceId?: string; readonly model?: string },
+    ) =>
+      pickAutoWorker({
+        providers: enabled,
+        driver: pickDriver,
+        requested,
+        now,
+        turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+        blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+      });
+    const pick =
+      pickFrom(driver, {
         ...(target?.providerInstanceId === undefined
           ? {}
           : { instanceId: target.providerInstanceId }),
         ...(target?.model === undefined ? {} : { model: target.model }),
-      },
-      now,
-      turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
-      blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
-    });
+      }) ?? (driver === "claudeAgent" ? null : pickFrom("claudeAgent", {}));
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",
@@ -3131,18 +3146,19 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      // Auto spends Claude and Codex quota on orchestration; cheap models do the delegated work.
+      // Auto spends Codex, Opus and Fable on orchestration; light and free models do the delegated work.
       const targetDriver = providers.find(
         (provider) => provider.instanceId === target.modelSelection.instanceId,
       )?.driver;
       if (
         !isRetryOfAcceptedDelegation &&
         autoParent &&
-        (targetDriver === "claudeAgent" || targetDriver === "codex")
+        (targetDriver === "codex" ||
+          (targetDriver === "claudeAgent" && !isAutoClaudeWorkerModel(target.modelSelection.model)))
       ) {
         return yield* failure(
           "invalid_request",
-          "Auto threads keep Claude and Codex as orchestrators. Delegate to a worker: opencode free models for public code, antigravity gemini-4-hydrogen for private code. If none can do it, do the piece yourself.",
+          "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators. Delegate to a worker: opencode free models for public code; antigravity gemini-4-hydrogen, or claudeAgent claude-sonnet-5-5 or claude-haiku-5-5, for private code. If none can do it, do the piece yourself.",
         );
       }
       const runtimeMode = yield* resolveRuntimeMode(

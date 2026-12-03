@@ -241,7 +241,7 @@ export function autoOrchestratorNote(level: AutoLevel): string {
         "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
       high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
     }[level],
-    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers or antigravity for private-code workers. Auto will pick an eligible free OpenCode model or Gemini Hydrogen, respectively. Never use Claude, Codex, or native subagent tools for worker jobs.`,
+    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers, antigravity for private-code workers, or claudeAgent with claude-sonnet-5-5 or claude-haiku-5-5 for private work that needs a stronger model. Auto picks an eligible model and account; Claude works only on weekly quota an account would otherwise lose, and fills in when the other pools are out. Never use Codex, Claude Opus or Fable, or native subagent tools for worker jobs.`,
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }
@@ -535,11 +535,50 @@ export function autoDailyCap(driver: string, model: string): number | undefined 
   return AUTO_DAILY_TURN_CAPS[pool];
 }
 
-/** Drivers whose models do Auto's delegated work; Claude and Codex only orchestrate. */
-export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set(["opencode", "antigravity"]);
+/** Drivers whose models do Auto's delegated work; Codex only orchestrates. */
+export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set([
+  "opencode",
+  "antigravity",
+  "claudeAgent",
+]);
 
 /** The model Auto uses for private-code workers. */
 const PRIVATE_WORKER_MODEL = "gemini-4-hydrogen";
+
+/** Claude's light models; Opus and Fable stay orchestrators. The first is the default worker. */
+const CLAUDE_WORKER_MODELS: ReadonlyArray<string> = ["claude-sonnet-5-5", "claude-haiku-5-5"];
+
+export function isAutoClaudeWorkerModel(model: string): boolean {
+  return CLAUDE_WORKER_MODELS.includes(model);
+}
+
+function isWorkerModel(driver: string, slug: string, wantedModel: string | undefined): boolean {
+  if (driver === "opencode") return isOpencodeFreeModel(slug);
+  if (driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);
+  return slug === (wantedModel ?? PRIVATE_WORKER_MODEL);
+}
+
+/**
+ * The share of its budget a worker pool has left today. Claude has no daily budget: it works
+ * only on weekly quota it would otherwise lose, so its room is how far it runs ahead of an
+ * even pace (0 at or behind pace), on a plain login so the worker never gets the Auto prompt.
+ */
+function workerRoom(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  turnsToday: (instanceId: string, pool: string) => number,
+): number {
+  if (provider.driver === "claudeAgent") {
+    const pace = weeklyPace(provider, model, now);
+    if (isAutoAware(provider) || pace === undefined || roomRank(provider, model, now) !== 0) {
+      return 0;
+    }
+    return pace / NEUTRAL_WEEKLY_PACE - 1;
+  }
+  const cap = autoDailyCap(provider.driver, model) ?? Number.POSITIVE_INFINITY;
+  return (cap - turnsToday(provider.instanceId, autoQuotaPool(provider.driver, model))) / cap;
+}
 
 export interface AutoWorkerPick {
   readonly instanceId: string;
@@ -547,10 +586,10 @@ export interface AutoWorkerPick {
 }
 
 /**
- * Which worker a delegated task from an Auto thread runs on. A named worker with budget left
- * runs as named. One that is out of budget or benched moves to the model of the same driver
- * with the most budget left (another OpenCode free model, or the other Antigravity account).
- * With no target, the private-code worker with the most room. Null when nothing has room.
+ * Which worker a delegated task from an Auto thread runs on: as named while it has budget, else
+ * the same driver's model with the most room (another OpenCode free model, the other Antigravity
+ * account, the Claude login furthest ahead of its weekly pace). With no target, the private-code
+ * worker with the most room. Null when nothing has room.
  */
 export function pickAutoWorker(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -567,7 +606,12 @@ export function pickAutoWorker(input: {
   const driver = input.driver ?? requestedProvider?.driver ?? "antigravity";
   if (!AUTO_WORKER_DRIVERS.has(driver)) return null;
   const wantedModel =
-    input.requested?.model ?? (driver === "antigravity" ? PRIVATE_WORKER_MODEL : undefined);
+    input.requested?.model ??
+    (driver === "antigravity"
+      ? PRIVATE_WORKER_MODEL
+      : driver === "claudeAgent"
+        ? CLAUDE_WORKER_MODELS[0]
+        : undefined);
   const preferOpenRouter =
     driver === "opencode" && (wantedModel === undefined || isOpenRouterFreeModel(wantedModel));
   const candidates = input.providers
@@ -576,16 +620,11 @@ export function pickAutoWorker(input: {
       provider.models
         .map((model) => model.slug)
         .filter(
-          (slug) =>
-            (driver === "opencode"
-              ? isOpencodeFreeModel(slug)
-              : slug === (wantedModel ?? PRIVATE_WORKER_MODEL)) &&
-            usable(provider, slug, input.now),
+          (slug) => isWorkerModel(driver, slug, wantedModel) && usable(provider, slug, input.now),
         )
         .map((model) => {
           const pool = autoQuotaPool(driver, model);
-          const cap = autoDailyCap(driver, model) ?? Number.POSITIVE_INFINITY;
-          const left = (cap - input.turnsToday(provider.instanceId, pool)) / cap;
+          const left = workerRoom(provider, model, input.now, input.turnsToday);
           const priority = preferOpenRouter && isOpenRouterFreeModel(model) ? 1 : 0;
           return { instanceId: provider.instanceId, model, pool, left, priority };
         }),

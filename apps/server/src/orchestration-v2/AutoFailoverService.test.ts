@@ -4,6 +4,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -24,7 +25,7 @@ import {
 import {
   admitFailover,
   autoFailoverPlan,
-  autoWorkerBenchUntil,
+  autoWorkerBench,
   MAX_FAILOVERS_PER_HOUR,
 } from "./AutoFailoverService.ts";
 
@@ -286,7 +287,7 @@ describe("AutoCooldown", () => {
   });
 });
 
-describe("autoWorkerBenchUntil", () => {
+describe("autoWorkerBench", () => {
   const delegated = {
     rootThreadId: ThreadId.make("parent"),
     parentThreadId: ThreadId.make("parent"),
@@ -294,19 +295,55 @@ describe("autoWorkerBenchUntil", () => {
   };
   const worker = (overrides: Partial<Record<string, unknown>> = {}) =>
     shell({ lineage: delegated, creationSource: "agent", ...overrides });
-  const bench = (s: OrchestrationV2ThreadShell, driver: string | undefined) =>
-    autoWorkerBenchUntil({ shell: s, runId, driver, nowMs: now });
+  const provider = (driver: string, spentWindowIds: ReadonlyArray<string> = []) =>
+    ({
+      instanceId: "worker",
+      driver,
+      models: [],
+      usageLimits: {
+        windows: spentWindowIds.map((id) => ({
+          id,
+          kind: id === "five_hour" ? "session" : "weekly",
+          usedPercent: 100,
+          resetsAt: "2026-11-15T01:00:00.000Z",
+        })),
+      },
+    }) as unknown as ServerProvider;
+  const bench = (
+    s: OrchestrationV2ThreadShell,
+    p: ServerProvider | undefined,
+    model = "claude-sonnet-5-5",
+  ) => autoWorkerBench({ shell: s, runId, provider: p, model, nowMs: now });
 
   it("benches a delegated worker that hit a limit until its reset", () => {
     const resetAt = "2026-11-14T22:00:00.000Z";
-    expect(bench(worker({ usageLimitResetAt: resetAt }), "opencode")).toBe(Date.parse(resetAt));
-    expect(bench(worker(), "antigravity")).toBeGreaterThan(now);
+    expect(
+      bench(worker({ usageLimitResetAt: resetAt }), provider("opencode"), "big-pickle")?.untilMs,
+    ).toBe(Date.parse(resetAt));
+    const gemini = bench(worker(), provider("antigravity"), "gemini-4-hydrogen");
+    expect(gemini?.untilMs).toBeGreaterThan(now);
+    expect(gemini?.pool).toBe("gemini");
+  });
+
+  it("benches a Claude login only for a limit that covers it, and a model for no capacity", () => {
+    expect(bench(worker(), provider("claudeAgent", ["five_hour"]))?.pool).toBe("*");
+    expect(bench(worker(), provider("claudeAgent", ["seven_day_sonnet"]))?.pool).toBe(
+      "claude-sonnet-5-5",
+    );
+    // An overloaded Sonnet worker must not move the Opus or Fable orchestrators off the login.
+    const overloaded = worker({ lastErrorClass: "other", lastErrorCode: "overloaded_error" });
+    expect(bench(overloaded, provider("claudeAgent"))).toEqual({
+      untilMs: now + 5 * 60_000,
+      pool: "claude-sonnet-5-5",
+    });
   });
 
   it("leaves orchestrators, top-level threads and other failures alone", () => {
-    expect(bench(worker(), "claudeAgent")).toBeNull();
+    expect(bench(worker(), provider("codex"), "gpt-6-astra")).toBeNull();
     expect(bench(worker(), undefined)).toBeNull();
-    expect(bench(shell(), "opencode")).toBeNull();
-    expect(bench(worker({ lastErrorClass: "other", lastErrorCode: null }), "opencode")).toBeNull();
+    expect(bench(shell(), provider("opencode"))).toBeNull();
+    expect(
+      bench(worker({ lastErrorClass: "other", lastErrorCode: null }), provider("opencode")),
+    ).toBeNull();
   });
 });

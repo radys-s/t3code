@@ -5,6 +5,7 @@ import {
   MessageId,
   type OrchestrationV2ThreadShell,
   type RunId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -128,31 +129,40 @@ export function autoFailoverPlan(input: {
 }
 
 /**
- * Until when a delegated worker that just hit a limit stays benched, so the next delegate_task
- * from an Auto thread picks another worker. Null for other threads and other failures.
+ * Which pool of a delegated worker that just hit a limit stays benched, and until when, so the
+ * next delegate_task from an Auto thread picks another worker. Null for other threads and other
+ * failures.
  */
-export function autoWorkerBenchUntil(input: {
+export function autoWorkerBench(input: {
   readonly shell: OrchestrationV2ThreadShell;
   readonly runId: RunId;
-  readonly driver: string | undefined;
+  readonly provider: ServerProvider | undefined;
+  readonly model: string;
   readonly nowMs: number;
-}): number | null {
-  const { shell, nowMs } = input;
+}): { readonly untilMs: number; readonly pool: string } | null {
+  const { shell, provider, model, nowMs } = input;
   if (
     shell.latestRunId !== input.runId ||
     !isDelegatedAppThread(shell) ||
-    input.driver === undefined ||
-    !AUTO_WORKER_DRIVERS.has(input.driver)
+    provider === undefined ||
+    !AUTO_WORKER_DRIVERS.has(provider.driver)
   )
     return null;
   const limited =
     shell.lastErrorClass === "usage_limit" || LAPSED_PLAN_ERROR.test(shell.lastError ?? "");
   if (!limited && !CAPACITY_CODES.has(shell.lastErrorCode ?? "")) return null;
+  // No capacity stays with the model; a Claude limit can cover the whole login, orchestrators too.
+  if (!limited) {
+    return { untilMs: nowMs + CAPACITY_COOLDOWN_MS, pool: autoQuotaPool(provider.driver, model) };
+  }
   const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
-  if (!limited) return nowMs + CAPACITY_COOLDOWN_MS;
-  return Number.isFinite(resetMs) && resetMs > nowMs
-    ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
-    : nowMs + LIMIT_COOLDOWN_MS;
+  return {
+    untilMs:
+      Number.isFinite(resetMs) && resetMs > nowMs
+        ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
+        : nowMs + LIMIT_COOLDOWN_MS,
+    pool: autoBenchPool(provider, model, nowMs),
+  };
 }
 
 /** The Auto level whose orchestrator is closest to a hand-picked model. */
@@ -198,10 +208,14 @@ export const make = Effect.gen(function* () {
       const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
       const failed = providers.find((p) => p.instanceId === failedInstanceId);
       if (plan === null) {
-        const until = autoWorkerBenchUntil({ shell, runId, driver: failed?.driver, nowMs });
-        if (until !== null && failed) {
-          markAutoCooldown(failedInstanceId, until, autoQuotaPool(failed.driver, failedModel));
-        }
+        const bench = autoWorkerBench({
+          shell,
+          runId,
+          provider: failed,
+          model: failedModel,
+          nowMs,
+        });
+        if (bench !== null) markAutoCooldown(failedInstanceId, bench.untilMs, bench.pool);
         return;
       }
       // Bench the instance either way, so the next message the user sends routes around it.

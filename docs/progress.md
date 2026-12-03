@@ -465,3 +465,11 @@ fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
 
 - Merged upstream through `0da2e6319a`. Preserved Auto routing, worker budgets, queued Auto edits, and local settlement policy while adopting upstream's Grok Build adapter and translation syntax.
 - Verified 279 focused Auto, provider, settlement, and thread-state tests, 119 MCP and pool-projection tests, 36 Chromium tests, mobile typechecking, and catalog checks across web, mobile, and desktop.
+
+## 2026-12-03: Fable only where the plan includes it; Claude workers on spare quota
+
+- Auto High starts with Fable 5.2 in its own tier, and Medium tier 2 offers it too, but only on accounts whose usage shows a `seven_day_fable` window (today the Claude W Team seat). Pro bills Fable as paid credits. The earlier shared High tier could send Fable to Pro, and with live numbers the weekly-pace bucket picked Opus over Fable (1.33 vs 1.31).
+- Pro and Max stay ordered by the weekly-pace rule (quota that would expire unused goes first), not by plan size. Probe on 2026-12-03: W 2% used (resets Dec 8), B 14% (Dec 9), A 100% (Dec 5).
+- Claude Sonnet 5.5 and Haiku 5.5 can take Auto worker jobs, only on a plain login that is ahead of its weekly pace. Codex, Opus and Fable worker targets are refused. When the named OpenCode or Antigravity pool is out, the job falls back to a Claude worker with spare quota; both Antigravity Gemini pools were benched this week. An overloaded worker benches only its model for five minutes, so it cannot move the orchestrators on the same login.
+- The web picker keeps a routed Auto level whose row is hidden on that account instead of swapping the thread to the first visible model (Fable 5.1, Opus 5.5 Medium).
+- autoModel 76 tests and AutoFailover plus Orchestrator MCP 130 tests pass; the new Fable, worker and bench tests fail on the old code. `check:changed` passed. Live routing is not observed yet; it needs the AppImage redeploy.

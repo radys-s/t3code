@@ -3312,20 +3312,46 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("an Auto thread hands worker tasks to neither Claude nor Codex", () =>
+  it.effect("an Auto thread gives Claude worker tasks only as Sonnet or Haiku on spare quota", () =>
     Effect.gen(function* () {
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const autoSelection = {
         instanceId: codexInstanceId,
         model: "gpt-5.4",
         options: [{ id: "auto", value: "medium" }],
       };
+      const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
+      let calls = 0;
+      // Half the week is left, so under 50% used runs ahead of an even pace.
+      const claudeAtWeekly = (usedPercent: number): ServerProvider => ({
+        ...providerSnapshot({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+        }),
+        models: ["claude-haiku-5-5", "claude-opus-5-5"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        usageLimits: {
+          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+          windows: [
+            {
+              id: "seven_day",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 84 * 3_600_000)),
+            },
+          ],
+        },
+      });
       const delegateFrom = (
         modelSelection: typeof autoSelection | undefined,
-        target: { readonly providerInstanceId: ProviderInstanceId; readonly model: string } = {
-          providerInstanceId: claudeInstanceId,
-          model: "claude-haiku-5-5",
-        },
+        target: { readonly providerInstanceId: ProviderInstanceId; readonly model: string },
+        claudeWeeklyUsed = 10,
       ) =>
         Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -3334,7 +3360,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               task: "Write the tests.",
               target,
               mode: "async",
-              clientRequestId: `delegate-auto-${target.model}-${modelSelection === undefined}`,
+              clientRequestId: `delegate-auto-claude-${calls++}`,
             })
             .pipe(Effect.exit);
         }).pipe(
@@ -3353,6 +3379,10 @@ describe("OrchestratorMcpService provider resolution", () => {
                           : parentProjection([], modelSelection),
                       ),
                     isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                    dispatch: (command: unknown) => {
+                      dispatched.push(command as (typeof dispatched)[number]);
+                      return Effect.die("stop after dispatch");
+                    },
                   }),
                   ServerSettings.layerTest(),
                   providerRegistryLayer([
@@ -3361,11 +3391,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       driver: ProviderDriverKind.make("codex"),
                       model: "gpt-5.4",
                     }),
-                    providerSnapshot({
-                      instanceId: claudeInstanceId,
-                      driver: ProviderDriverKind.make("claudeAgent"),
-                      model: "claude-haiku-5-5",
-                    }),
+                    claudeAtWeekly(claudeWeeklyUsed),
                   ]),
                   adapterRegistryLayer([codexInstanceId, claudeInstanceId]),
                   Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -3377,11 +3403,14 @@ describe("OrchestratorMcpService provider resolution", () => {
             ),
           ),
         );
-      const refusal = "Auto threads keep Claude and Codex as orchestrators";
+      const refusal = "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators";
       const failureText = (exit: Exit.Exit<unknown, unknown>) =>
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+      const opus = { providerInstanceId: claudeInstanceId, model: "claude-opus-5-5" };
+      const haiku = { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" };
+      clearAutoCooldowns();
 
-      assert.include(failureText(yield* delegateFrom(autoSelection)), refusal);
+      assert.include(failureText(yield* delegateFrom(autoSelection, opus)), refusal);
       assert.include(
         failureText(
           yield* delegateFrom(autoSelection, {
@@ -3391,7 +3420,17 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
         refusal,
       );
-      assert.notInclude(failureText(yield* delegateFrom(undefined)), refusal);
+      // 70% used with half the week left is behind pace: no quota to spare.
+      assert.include(
+        failureText(yield* delegateFrom(autoSelection, haiku, 70)),
+        "Every Auto worker is out",
+      );
+      yield* delegateFrom(autoSelection, haiku);
+      assert.deepEqual(
+        dispatched.map((command) => command.modelSelection?.model),
+        ["claude-haiku-5-5"],
+      );
+      assert.notInclude(failureText(yield* delegateFrom(undefined, opus)), refusal);
     }),
   );
 

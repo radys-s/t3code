@@ -1216,6 +1216,35 @@ describe("resolveAutoModelSelection", () => {
 });
 
 describe("pickAutoWorker", () => {
+  describe("on Claude", () => {
+    // Weekly use and resets as probed 2026-12-03: A spent, B a little ahead, W far ahead.
+    const plainA = withWeekly(claude("claudeAgent", 0, false), 100, inHours(40));
+    const plainB = withWeekly(claude("claudeAgent_2", 0, false), 14, inHours(137));
+    const plainW = withWeekly(claude("claudeAgent_claudew", 0, false), 2, inHours(124));
+    const autoW = withWeekly(claude("claudeAutoW", 0), 2, inHours(124));
+    const pick = (providers: ReadonlyArray<ServerProvider>) =>
+      pickAutoWorker({
+        providers,
+        driver: "claudeAgent",
+        now,
+        turnsToday: () => 0,
+        blocked: () => false,
+      });
+
+    it("runs Sonnet on the plain login furthest ahead of its weekly pace", () => {
+      expect(pick([plainA, plainB, autoW, plainW])).toEqual({
+        instanceId: "claudeAgent_claudew",
+        model: "claude-sonnet-5-5",
+      });
+    });
+
+    it("spends no quota that is behind an even pace, unknown, or on an Auto login", () => {
+      const behind = withWeekly(claude("claudeAgent_2", 0, false), 80, inHours(100));
+      const unknown = claude("claudeAgent", 0, false);
+      expect(pick([behind, unknown, autoW])).toBeNull();
+    });
+  });
+
   const workModel = (slug: string) => ({
     slug,
     name: slug,
