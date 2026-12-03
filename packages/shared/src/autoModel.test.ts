@@ -12,6 +12,8 @@ import {
   AUTO_LEVEL_MODELS,
   autoDailyCap,
   autoLevelSelection,
+  autoOrchestratorNote,
+  isFastAutoSelection,
   autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
@@ -1480,5 +1482,94 @@ describe("pickAutoWorker", () => {
     expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(50);
     expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
     expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
+  });
+});
+
+describe("fast pace", () => {
+  const providers = [withWeekly(claude("claudeAuto", 10), 10, inHours(100))];
+  const route = (level: string, text?: string, current?: ModelSelection) =>
+    resolveAutoModelSelection({
+      selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: `auto-${level}` },
+      providers,
+      now,
+      ...(text === undefined ? {} : { task: { text } }),
+      ...(current === undefined ? {} : { current }),
+    })!.selection;
+  const effort = (selection: ModelSelection) =>
+    selection.options?.find((option) => option.id === "effort")?.value;
+
+  it("thinks one effort notch lower when the message says auto fast", () => {
+    expect(effort(route("high", "fix the tests"))).toBe("max");
+    for (const text of ["auto fast: fix the tests", "Auto high fast", "auto-fast-high please"]) {
+      const fast = route("high", text);
+      expect([text, effort(fast), isFastAutoSelection(fast)]).toEqual([text, "xhigh", true]);
+    }
+    expect(effort(route("medium", "auto fast"))).toBe("low");
+    // Low is already the lowest effort; the pace still changes how the work is split.
+    const low = route("low", "auto fast");
+    expect([effort(low), isFastAutoSelection(low)]).toEqual(["low", true]);
+  });
+
+  it("is not switched on by words that only contain it", () => {
+    for (const text of [
+      "make it fast",
+      "auto fastest",
+      "semi-auto fast",
+      "autofast",
+      "breakfast",
+    ]) {
+      expect([text, isFastAutoSelection(route("high", text))]).toEqual([text, false]);
+    }
+  });
+
+  it("stays on for the thread until auto normal, and a selection can set it either way", () => {
+    const fast = route("high", "auto fast");
+    expect(isFastAutoSelection(route("high", "continue", fast))).toBe(true);
+    expect(isFastAutoSelection(route("high", undefined, fast))).toBe(true);
+    const normal = route("high", "auto normal", fast);
+    expect([effort(normal), isFastAutoSelection(normal)]).toEqual(["max", false]);
+    const pace = (value: boolean, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: {
+          instanceId: ProviderInstanceId.make("claudeAuto"),
+          model: "auto-high",
+          options: [{ id: "autoFast", value }],
+        },
+        providers,
+        now,
+        ...(current === undefined ? {} : { current }),
+      })!.selection;
+    expect(isFastAutoSelection(pace(true))).toBe(true);
+    expect(isFastAutoSelection(pace(false, fast))).toBe(false);
+  });
+
+  it("names the level next to the pace on Adaptive", () => {
+    const adaptive = resolveAutoModelSelection({
+      selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: "auto-adaptive" },
+      providers,
+      now,
+      task: { text: "auto fast high: rename the helper" },
+    });
+    expect([adaptive?.level, isFastAutoSelection(adaptive?.selection)]).toEqual(["high", true]);
+  });
+
+  it("tells the orchestrator to delegate everything with one more worker", () => {
+    const workers = (level: "low" | "medium" | "high", fast: boolean) =>
+      /at most (\d) at once/.exec(autoOrchestratorNote(level, fast))?.[1];
+    expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+    expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
+      "2",
+      "3",
+      "4",
+    ]);
+    const note = autoOrchestratorNote("medium", true);
+    expect(note).toContain("Auto pace: fast. Hand every specified piece to a worker");
+    expect(note).toContain("Run up to 3 workers at once");
+    expect(note).not.toContain("over about 15 lines");
+    expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
   });
 });

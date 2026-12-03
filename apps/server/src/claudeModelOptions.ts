@@ -5,7 +5,7 @@ import {
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
 } from "@t3tools/shared/model";
-import { routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoFastNote, isFastAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -29,6 +29,8 @@ export interface CompiledClaudeModelSelection {
   readonly pinnedAlias: string | undefined;
   /** The level Auto routed this selection at; undefined for a hand-picked model. */
   readonly autoLevel: string | undefined;
+  /** The fast-pace instruction for the system prompt; undefined at the normal pace. */
+  readonly autoPace: string | undefined;
   readonly queryIdentity: string;
 }
 
@@ -69,6 +71,8 @@ export function compileClaudeModelSelection(
       ? apiModelId
       : undefined;
   const autoLevel = routedAutoLevel(selection);
+  const autoPace =
+    autoLevel !== undefined && isFastAutoSelection(selection) ? autoFastNote(autoLevel) : undefined;
   return {
     apiModelId,
     effort,
@@ -76,12 +80,14 @@ export function compileClaudeModelSelection(
     settings,
     pinnedAlias,
     autoLevel,
+    autoPace,
     queryIdentity: JSON.stringify({
       apiModelId,
       effort: effort ?? null,
       settings,
       pinnedAlias: pinnedAlias ?? null,
       autoLevel: autoLevel ?? null,
+      autoPace: autoPace ?? null,
     }),
   };
 }

@@ -3,6 +3,7 @@ import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   autoOrchestratorNote,
+  isFastAutoSelection,
   isAdaptiveAutoSelection,
   routedAutoLevel,
 } from "@t3tools/shared/autoModel";
@@ -2499,7 +2500,7 @@ export const layer: Layer.Layer<
       const planning = [
         // Claude gets the level and the Auto prompt in its system prompt; other drivers only here.
         autoLevel !== undefined && taskTurn && session.driver !== "claudeAgent"
-          ? autoOrchestratorNote(autoLevel)
+          ? autoOrchestratorNote(autoLevel, isFastAutoSelection(run.modelSelection))
           : "",
         // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
         autoLevel === "high" &&

@@ -9130,6 +9130,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual(harness.liveSelectionChanges, []);
 
         assert.strictEqual(yield* runTurn(4, routed("high", "xhigh")), high);
+
+        // The fast pace is a prompt line too, so it also needs a new process.
+        const fast = yield* runTurn(5, {
+          ...opus,
+          options: [...routed("high", "xhigh").options, { id: "autoFast", value: true }],
+        });
+        assert.notStrictEqual(fast, high);
+        assert.include(appendText(), "\n\nAuto level: high\n\nAuto pace: fast.");
+        assert.isTrue(appendText().endsWith("Run up to 4 workers at once."));
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

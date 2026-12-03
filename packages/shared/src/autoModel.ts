@@ -19,6 +19,8 @@ const AUTO_MODEL_SLUG = "auto";
 const AUTO_OPTION_ID = "auto";
 const ADAPTIVE_MODEL_SLUG = "auto-adaptive";
 const ADAPTIVE_OPTION_ID = "autoAdaptive";
+/** Fast pace, stamped next to the level: how the work is done, not how smart the model is. */
+const AUTO_FAST_OPTION_ID = "autoFast";
 const AUTO_LEVELS = ["low", "medium", "high"] as const;
 type AutoLevel = (typeof AUTO_LEVELS)[number];
 const DEFAULT_LEVEL: AutoLevel = "medium";
@@ -221,6 +223,27 @@ function stampedLevel(selection: ModelSelection | null | undefined): AutoLevel |
   return AUTO_LEVELS.find((level) => level === value);
 }
 
+/** The pace a selection asks for: true or false when it says so, undefined when it does not. */
+function fastOption(selection: ModelSelection | null | undefined): boolean | undefined {
+  const value = selection?.options?.find((option) => option.id === AUTO_FAST_OPTION_ID)?.value;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** Whether a routed Auto thread runs at the fast pace. */
+export function isFastAutoSelection(selection: ModelSelection | null | undefined): boolean {
+  return stampedLevel(selection) !== undefined && fastOption(selection) === true;
+}
+
+/** Workers an Auto orchestrator may run at once; the fast pace adds one. */
+function autoWorkerLimit(level: AutoLevel, fast = false): number {
+  return { low: 1, medium: 2, high: 3 }[level] + (fast ? 1 : 0);
+}
+
+/** What the fast pace changes for the orchestrator, for Claude's system prompt and the note. */
+export function autoFastNote(level: AutoLevel): string {
+  return `Auto pace: fast. Hand every specified piece to a worker with delegate_task, whatever its size, instead of the usual line thresholds. Keep planning, decisions, review and the final checks yourself, and do a piece yourself only when briefing it would take longer than doing it. Run up to ${autoWorkerLimit(level, true)} workers at once.`;
+}
+
 export function isAutoModelSelection(selection: ModelSelection | null | undefined): boolean {
   return isAutoModelSlug(selection?.model) || stampedLevel(selection) !== undefined;
 }
@@ -229,18 +252,20 @@ export function isAutoModelSelection(selection: ModelSelection | null | undefine
  * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
  * file at launch (every driver except Claude). Kept short: it rides on every task turn.
  */
-export function autoOrchestratorNote(level: AutoLevel): string {
-  const workers = { low: 1, medium: 2, high: 3 }[level];
+export function autoOrchestratorNote(level: AutoLevel, fast = false): string {
+  const workers = autoWorkerLimit(level, fast);
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
     "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
     "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
-    {
-      low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
-      medium:
-        "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
-      high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
-    }[level],
+    fast
+      ? autoFastNote(level)
+      : {
+          low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
+          medium:
+            "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
+          high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
+        }[level],
     `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers, antigravity for private-code workers, or claudeAgent with claude-sonnet-5-5 or claude-haiku-5-5 for private work that needs a stronger model. Auto picks an eligible model and account; Claude works only on weekly quota an account would otherwise lose, and fills in when the other pools are out. Never use Codex, Claude Opus or Fable, or native subagent tools for worker jobs.`,
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
@@ -284,7 +309,30 @@ const APPROVAL_WORD =
   "(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)";
 const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s,.!]*$`, "iu");
 
-const EXPLICIT_LEVEL = /(?<![\p{L}-])auto[ -](low|medium|high|max)(?![\p{L}-])/iu;
+const EXPLICIT_LEVEL =
+  /(?<![\p{L}-])auto[ -](?:(?:fast|normal)[ -])?(low|medium|high|max)(?![\p{L}-])/iu;
+/** "auto fast", "auto high fast" and "auto fast high" turn the fast pace on; "auto normal" turns it off. */
+const EXPLICIT_PACE =
+  /(?<![\p{L}-])auto[ -](?:(?:low|medium|high|max)[ -])?(fast|normal)(?:[ -](?:low|medium|high|max))?(?![\p{L}-])/iu;
+
+/** A pace named in the message wins, then one set on the selection, then the thread's current one. */
+function autoFast(
+  task: AutoTask | undefined,
+  selection: ModelSelection,
+  current: ModelSelection | null | undefined,
+): boolean {
+  const named = task && EXPLICIT_PACE.exec(task.text)?.[1]?.toLowerCase();
+  if (named) return named === "fast";
+  return fastOption(selection) ?? fastOption(current) ?? false;
+}
+
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
+
+/** The fast pace thinks one effort notch below the level's normal effort. */
+function pacedCandidate(candidate: AutoCandidate, fast: boolean): AutoCandidate {
+  const notch = EFFORT_ORDER.indexOf(candidate.effort);
+  return fast && notch > 0 ? { ...candidate, effort: EFFORT_ORDER[notch - 1]! } : candidate;
+}
 
 function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
   const text = task.text.trim();
@@ -477,14 +525,18 @@ function toSelection(
   candidate: AutoCandidate,
   level: AutoLevel,
   adaptive: boolean,
+  fast: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
     model: candidate.model,
     options: [
-      ...(effortOptions(provider, candidate) ?? []),
+      ...(effortOptions(provider, pacedCandidate(candidate, fast)) ??
+        effortOptions(provider, candidate) ??
+        []),
       { id: AUTO_OPTION_ID, value: level },
       ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
+      ...(fast ? [{ id: AUTO_FAST_OPTION_ID, value: true }] : []),
     ],
   };
 }
@@ -756,6 +808,7 @@ export function resolveAutoModelSelection(
       ? adaptiveLevel(input.task, previous)
       : (previous ?? DEFAULT_LEVEL)
     : autoLevelOf(input.selection);
+  const fast = autoFast(input.task, input.selection, input.current);
   const tiers = AUTO_TIERS[level];
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
@@ -805,7 +858,7 @@ export function resolveAutoModelSelection(
       !betterHasRoom
     ) {
       return {
-        selection: toSelection(provider, candidate, level, adaptive),
+        selection: toSelection(provider, candidate, level, adaptive, fast),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -818,7 +871,7 @@ export function resolveAutoModelSelection(
       const best = bestOption(optionsIn(tier, allowOverCap), input.now, input);
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level, adaptive),
+          selection: toSelection(best.provider, best.candidate, level, adaptive, fast),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),
