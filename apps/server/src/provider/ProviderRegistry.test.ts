@@ -627,6 +627,16 @@ it.layer(
             isCustom: false,
             capabilities: codexModelCapabilities,
           },
+          ...[
+            { slug: "auto-low", name: "Auto Low" },
+            { slug: "auto-medium", name: "Auto Medium" },
+            { slug: "auto-high", name: "Auto High" },
+            { slug: "auto-adaptive", name: "Auto Adaptive" },
+          ].map((model) => ({
+            ...model,
+            isCustom: false,
+            capabilities: { optionDescriptors: [] },
+          })),
         ]);
         assert.deepStrictEqual(status.skills, [
           {
@@ -800,13 +810,21 @@ it.layer(
             ),
           );
 
+        const autoPrograms = {
+          "auto-low": null,
+          "auto-medium": null,
+          "auto-high": null,
+          "auto-adaptive": null,
+        };
         assert.deepStrictEqual(yield* defaultPrograms({ daybreakEnabled: false }), {
+          ...autoPrograms,
           both: "standard",
           "daybreak-only": "daybreakBlue",
           plain: null,
           "my-model": null,
         });
         assert.deepStrictEqual(yield* defaultPrograms({ daybreakEnabled: true }), {
+          ...autoPrograms,
           both: "daybreakBlue",
           "daybreak-only": "daybreakBlue",
           plain: null,
@@ -814,6 +832,7 @@ it.layer(
         });
         // An unread config keeps the choice but cannot know Codex's default.
         assert.deepStrictEqual(yield* defaultPrograms({}), {
+          ...autoPrograms,
           both: "no default",
           "daybreak-only": "no default",
           plain: null,
@@ -824,7 +843,7 @@ it.layer(
             account: { account: { type: "apiKey" }, requiresOpenaiAuth: false },
             cyberAccessProgramsUnavailable: true,
           }),
-          { both: null, "daybreak-only": null, plain: null, "my-model": null },
+          { ...autoPrograms, both: null, "daybreak-only": null, plain: null, "my-model": null },
         );
       }),
     );
