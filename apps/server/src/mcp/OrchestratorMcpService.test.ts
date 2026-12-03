@@ -3398,6 +3398,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   it.effect("an Auto thread moves a worker out of budget to the free model with most left", () =>
     Effect.gen(function* () {
       const opencodeId = ProviderInstanceId.make("opencode");
+      const erroredId = ProviderInstanceId.make("opencode-errored");
       const antigravityId = ProviderInstanceId.make("antigravity");
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       clearAutoCooldowns();
@@ -3457,13 +3458,21 @@ describe("OrchestratorMcpService provider resolution", () => {
                       }),
                       models: freeModels,
                     },
+                    {
+                      ...providerSnapshot({
+                        instanceId: erroredId,
+                        driver: ProviderDriverKind.make("opencode"),
+                        model: "openrouter/example/model:free",
+                      }),
+                      status: "error",
+                    },
                     providerSnapshot({
                       instanceId: antigravityId,
                       driver: ProviderDriverKind.make("antigravity"),
                       model: "gemini-4-hydrogen",
                     }),
                   ]),
-                  adapterRegistryLayer([codexInstanceId, opencodeId, antigravityId]),
+                  adapterRegistryLayer([codexInstanceId, opencodeId, erroredId, antigravityId]),
                   Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
                   Layer.mock(SecretRequests.SecretRequests)({}),
                   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -3479,12 +3488,24 @@ describe("OrchestratorMcpService provider resolution", () => {
         driverKind: ProviderDriverKind.make("opencode"),
         model: "opencode/big-pickle",
       });
+      yield* delegate({
+        providerInstanceId: erroredId,
+        model: "openrouter/example/model:free",
+      });
+      const mismatch = yield* delegate({
+        providerInstanceId: opencodeId,
+        driverKind: ProviderDriverKind.make("antigravity"),
+      });
       yield* delegate(undefined);
       clearAutoCooldowns();
       assert.deepEqual(
         dispatched.map((command) => command.modelSelection?.model),
-        ["opencode/beam-free", "opencode/beam-free", "gemini-4-hydrogen"],
+        ["opencode/beam-free", "opencode/beam-free", "opencode/beam-free", "gemini-4-hydrogen"],
       );
+      assert.isTrue(Exit.isFailure(mismatch));
+      if (Exit.isFailure(mismatch)) {
+        assert.include(Cause.pretty(mismatch.cause), "uses driver opencode, not antigravity");
+      }
     }),
   );
 

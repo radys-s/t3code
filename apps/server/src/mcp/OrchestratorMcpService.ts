@@ -1785,8 +1785,14 @@ const make = Effect.gen(function* () {
     projectId: OrchestrationV2ThreadProjection["thread"]["projectId"],
   ) {
     const named = providers.find((provider) => provider.instanceId === target?.providerInstanceId);
-    // An unknown instance or a bare model keeps its own error from resolveTarget.
-    if (target?.providerInstanceId !== undefined && named === undefined) return target;
+    // Let resolveTarget report invalid provider targets before Auto chooses a fallback.
+    if (
+      target?.providerInstanceId !== undefined &&
+      (named === undefined ||
+        (target.driverKind !== undefined && target.driverKind !== named.driver))
+    ) {
+      return target;
+    }
     if (
       target?.providerInstanceId === undefined &&
       target?.driverKind === undefined &&
@@ -1796,10 +1802,12 @@ const make = Effect.gen(function* () {
     }
     const driver = named?.driver ?? target?.driverKind ?? "antigravity";
     if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
+    const adapterIds = yield* loadOrchestrationCapableInstanceIds();
     const enabled: Array<ServerProvider> = [];
     for (const provider of providers) {
       if (
         provider.driver === driver &&
+        providerConstraints(provider, adapterIds.has(provider.instanceId)).length === 0 &&
         (yield* threadManagement.isProviderInstanceEnabledForProject({
           projectId,
           instanceId: provider.instanceId,
