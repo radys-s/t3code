@@ -149,6 +149,31 @@ describe("descriptor helpers", () => {
     expect(draftModelPickMatchesThread(createModelSelection(codex, "gpt-5.6"), thread)).toBe(true);
   });
 
+  it("recognizes an Auto draft after the server routes it to a different account", () => {
+    const claude = ProviderInstanceId.make("claudeAuto");
+    const codex = ProviderInstanceId.make("codex");
+    const routed = createModelSelection(codex, "gpt-6.2-sol", [
+      { id: "auto", value: "medium" },
+      { id: "reasoningEffort", value: "medium" },
+    ]);
+
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-medium"), routed)).toBe(
+      true,
+    );
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-high"), routed)).toBe(
+      false,
+    );
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-adaptive"), routed)).toBe(
+      false,
+    );
+    expect(
+      draftModelPickMatchesThread(createModelSelection(claude, "auto-adaptive"), {
+        ...routed,
+        options: [...routed.options!, { id: "autoAdaptive", value: true }],
+      }),
+    ).toBe(true);
+  });
+
   it("keeps the options when the current model is picked again", () => {
     const codex = ProviderInstanceId.make("codex");
     const current = createModelSelection(codex, "gpt-5.4", [

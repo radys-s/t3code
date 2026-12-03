@@ -11,6 +11,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
+import { autoLevelSelection, isAutoModelSelection } from "./autoModel.ts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
 
@@ -116,6 +117,9 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
 export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
+  if (isAutoModelSelection(pick) && isAutoModelSelection(thread)) {
+    return autoLevelSelection(pick).model === autoLevelSelection(thread).model;
+  }
   const withoutFastModeOff = (selection: ModelSelection) => {
     const fastMode = selection.options?.find((option) => option.id === "fastMode");
     return createModelSelection(selection.instanceId, selection.model, [
