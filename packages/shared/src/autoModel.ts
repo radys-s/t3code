@@ -564,14 +564,14 @@ export function pickAutoWorker(input: {
           return { instanceId: provider.instanceId, model, pool, left: left / cap };
         }),
     )
-    .filter((c) => c.left > 0 && !input.blocked(c.instanceId, c.pool));
-  const named = candidates.find(
+    .filter((c) => c.left > 0 && !input.blocked(c.instanceId, c.pool))
+    .sort((a, b) => b.left - a.left);
+  const preferred = candidates.find(
     (c) =>
-      c.model === input.requested?.model &&
+      (wantedModel === undefined || c.model === wantedModel) &&
       (input.requested?.instanceId === undefined || c.instanceId === input.requested.instanceId),
   );
-  if (named) return { instanceId: named.instanceId, model: named.model };
-  const best = [...candidates].sort((a, b) => b.left - a.left)[0];
+  const best = preferred ?? candidates[0];
   return best ? { instanceId: best.instanceId, model: best.model } : null;
 }
 

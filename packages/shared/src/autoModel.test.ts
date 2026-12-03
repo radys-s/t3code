@@ -1244,6 +1244,41 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "agyB", model: "gemini-4-hydrogen" });
   });
 
+  it("balances a model-only target across instances running that model", () => {
+    const model = "opencode/big-pickle";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("first", [model, "opencode/beam-free"]),
+          opencodeProvider("second", [model]),
+        ],
+        driver: "opencode",
+        requested: { model },
+        now,
+        turnsToday: turnsFrom({
+          "first|opencode/big-pickle": 90,
+          "second|opencode/big-pickle": 20,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "second", model });
+  });
+
+  it("uses the best eligible model on a requested instance when no model is named", () => {
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("first", ["opencode/big-pickle", "opencode/beam-free"]),
+          opencodeProvider("second", ["opencode/big-pickle"]),
+        ],
+        requested: { instanceId: "first" },
+        now,
+        turnsToday: turnsFrom({ "first|opencode/big-pickle": 90, "first|opencode/beam-free": 20 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "first", model: "opencode/beam-free" });
+  });
+
   it("returns null for a requested orchestrator instance", () => {
     const providers = [claude("claudeAuto", 10), opencodeProvider("free", ["opencode/big-pickle"])];
     expect(
