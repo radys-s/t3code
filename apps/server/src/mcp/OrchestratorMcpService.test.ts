@@ -3475,11 +3475,15 @@ describe("OrchestratorMcpService provider resolution", () => {
         );
 
       yield* delegate({ providerInstanceId: opencodeId, model: "opencode/big-pickle" });
+      yield* delegate({
+        driverKind: ProviderDriverKind.make("opencode"),
+        model: "opencode/big-pickle",
+      });
       yield* delegate(undefined);
       clearAutoCooldowns();
       assert.deepEqual(
         dispatched.map((command) => command.modelSelection?.model),
-        ["opencode/beam-free", "gemini-4-hydrogen"],
+        ["opencode/beam-free", "opencode/beam-free", "gemini-4-hydrogen"],
       );
     }),
   );

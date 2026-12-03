@@ -1787,7 +1787,13 @@ const make = Effect.gen(function* () {
     const named = providers.find((provider) => provider.instanceId === target?.providerInstanceId);
     // An unknown instance or a bare model keeps its own error from resolveTarget.
     if (target?.providerInstanceId !== undefined && named === undefined) return target;
-    if (target?.providerInstanceId === undefined && target?.model !== undefined) return target;
+    if (
+      target?.providerInstanceId === undefined &&
+      target?.driverKind === undefined &&
+      target?.model !== undefined
+    ) {
+      return target;
+    }
     const driver = named?.driver ?? target?.driverKind ?? "antigravity";
     if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
     const enabled: Array<ServerProvider> = [];
@@ -1806,14 +1812,12 @@ const make = Effect.gen(function* () {
     const pick = pickAutoWorker({
       providers: enabled,
       driver,
-      ...(target?.providerInstanceId === undefined
-        ? {}
-        : {
-            requested: {
-              instanceId: target.providerInstanceId,
-              ...(target.model === undefined ? {} : { model: target.model }),
-            },
-          }),
+      requested: {
+        ...(target?.providerInstanceId === undefined
+          ? {}
+          : { instanceId: target.providerInstanceId }),
+        ...(target?.model === undefined ? {} : { model: target.model }),
+      },
       now,
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
       blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
