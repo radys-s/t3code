@@ -187,10 +187,18 @@ describe("resolveAutoModelSelection", () => {
   it("keeps an Adaptive thread on its account when the effort level changes", () => {
     const selection = { ...auto(), model: "auto-adaptive" };
     const weeklyReset = inHours(100);
-    // A ranks first on a fresh route; the thread already runs on B.
+    // A ranks first on a fresh route; the thread already runs on B. Fable is spent, so high and
+    // medium share Opus and only the effort changes.
+    const fableOut = {
+      id: "seven_day_fable",
+      kind: "weekly",
+      label: "Weekly · Fable",
+      usedPercent: 100,
+      resetsAt: weeklyReset,
+    };
     const providers = [
-      withWeekly(claude("claudeAuto", 0), 10, weeklyReset),
-      withWeekly(claude("claudeAutoB", 30), 10, weeklyReset),
+      withWindow(withWeekly(claude("claudeAuto", 0), 10, weeklyReset), fableOut),
+      withWindow(withWeekly(claude("claudeAutoB", 30), 10, weeklyReset), fableOut),
     ];
     const fresh = resolveAutoModelSelection({
       selection,
@@ -215,9 +223,9 @@ describe("resolveAutoModelSelection", () => {
       resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection,
     ).toEqual({
       instanceId: "claudeAuto",
-      model: "claude-opus-5-5",
+      model: "claude-fable-5-2",
       options: [
-        { id: "effort", value: "max" },
+        { id: "effort", value: "high" },
         { id: "auto", value: "high" },
       ],
     });
@@ -348,6 +356,37 @@ describe("resolveAutoModelSelection", () => {
     expect(routeTo([withWeekly(claude("claudeAuto", 50), 30, inHours(150)), unstarted])).toBe(
       "claudeAutoB",
     );
+  });
+
+  it("runs Auto High on Fable, and on Opus once Fable's weekly allowance is spent", () => {
+    const high = (providers: ReadonlyArray<ServerProvider>) =>
+      resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection;
+    const proA = withWeekly(claude("claudeAuto", 40), 50, inHours(80));
+    const maxW = withWeekly(claude("claudeAutoW", 5), 10, inHours(80));
+    expect(high([proA, maxW])).toMatchObject({
+      instanceId: "claudeAutoW",
+      model: "claude-fable-5-2",
+      options: [
+        { id: "effort", value: "high" },
+        { id: "auto", value: "high" },
+      ],
+    });
+
+    const fableOut = withWindow(maxW, {
+      id: "seven_day_fable",
+      kind: "weekly",
+      label: "Weekly · Fable",
+      usedPercent: 100,
+      resetsAt: inHours(80),
+    });
+    expect(high([fableOut])).toMatchObject({
+      instanceId: "claudeAutoW",
+      model: "claude-opus-5-5",
+      options: [
+        { id: "effort", value: "max" },
+        { id: "auto", value: "high" },
+      ],
+    });
   });
 
   it("counts a one-model weekly window only for that model", () => {
@@ -937,7 +976,7 @@ describe("resolveAutoModelSelection", () => {
         providers,
         now,
       })?.selection.model;
-    expect(pick("auto-high")).toBe("claude-opus-5-5");
+    expect(pick("auto-high")).toBe("claude-fable-5-2");
     expect(pick("auto-medium")).toBe("claude-opus-5-5");
     expect(pick("auto-low")).toBe("claude-sonnet-5-5");
     expect(isAutoModelSlug("auto-low")).toBe(true);

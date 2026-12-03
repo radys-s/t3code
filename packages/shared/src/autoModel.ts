@@ -57,7 +57,8 @@ const antigravity = (model: string, effort: string): AutoCandidate => ({
  */
 const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCandidate>>>> = {
   high: [
-    [claude("claude-opus-5-5", "max")],
+    // Fable leads on ties; a Claude Max account (ClaudeW) carries its heavier usage.
+    [claude("claude-fable-5-2", "high"), claude("claude-opus-5-5", "max")],
     [
       codex("gpt-6.2-astra", "high"),
       codex("gpt-6-astra", "high"),
