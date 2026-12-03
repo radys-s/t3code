@@ -187,18 +187,10 @@ describe("resolveAutoModelSelection", () => {
   it("keeps an Adaptive thread on its account when the effort level changes", () => {
     const selection = { ...auto(), model: "auto-adaptive" };
     const weeklyReset = inHours(100);
-    // A ranks first on a fresh route; the thread already runs on B. Fable is spent, so high and
-    // medium share Opus and only the effort changes.
-    const fableOut = {
-      id: "seven_day_fable",
-      kind: "weekly",
-      label: "Weekly · Fable",
-      usedPercent: 100,
-      resetsAt: weeklyReset,
-    };
+    // A ranks first on a fresh route; the thread already runs on B.
     const providers = [
-      withWindow(withWeekly(claude("claudeAuto", 0), 10, weeklyReset), fableOut),
-      withWindow(withWeekly(claude("claudeAutoB", 30), 10, weeklyReset), fableOut),
+      withWeekly(claude("claudeAuto", 0), 10, weeklyReset),
+      withWeekly(claude("claudeAutoB", 30), 10, weeklyReset),
     ];
     const fresh = resolveAutoModelSelection({
       selection,
@@ -223,9 +215,9 @@ describe("resolveAutoModelSelection", () => {
       resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection,
     ).toEqual({
       instanceId: "claudeAuto",
-      model: "claude-fable-5-2",
+      model: "claude-opus-5-5",
       options: [
-        { id: "effort", value: "high" },
+        { id: "effort", value: "max" },
         { id: "auto", value: "high" },
       ],
     });
@@ -358,34 +350,73 @@ describe("resolveAutoModelSelection", () => {
     );
   });
 
-  it("runs Auto High on Fable, and on Opus once Fable's weekly allowance is spent", () => {
-    const high = (providers: ReadonlyArray<ServerProvider>) =>
-      resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection;
-    const proA = withWeekly(claude("claudeAuto", 40), 50, inHours(80));
-    const maxW = withWeekly(claude("claudeAutoW", 5), 10, inHours(80));
-    expect(high([proA, maxW])).toMatchObject({
-      instanceId: "claudeAutoW",
-      model: "claude-fable-5-2",
-      options: [
-        { id: "effort", value: "high" },
-        { id: "auto", value: "high" },
-      ],
-    });
-
-    const fableOut = withWindow(maxW, {
+  describe("Fable", () => {
+    // Shapes probed 2026-12-03: Pro reports no Fable allowance; the Team premium seat (W) does.
+    const fableWindow = (usedPercent: number) => ({
       id: "seven_day_fable",
       kind: "weekly",
       label: "Weekly · Fable",
-      usedPercent: 100,
-      resetsAt: inHours(80),
+      usedPercent,
+      resetsAt: inHours(124),
     });
-    expect(high([fableOut])).toMatchObject({
-      instanceId: "claudeAutoW",
-      model: "claude-opus-5-5",
-      options: [
-        { id: "effort", value: "max" },
-        { id: "auto", value: "high" },
-      ],
+    const proB = withWeekly(claude("claudeAutoB", 0), 14, inHours(137));
+    const maxW = withWindow(withWeekly(claude("claudeAutoW", 0), 2, inHours(124)), fableWindow(3));
+    const high = (providers: ReadonlyArray<ServerProvider>, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: auto("high"),
+        providers,
+        now,
+        ...(current ? { current } : {}),
+      });
+
+    it("runs Auto High on the account whose plan includes Fable", () => {
+      expect(high([proB, maxW])?.selection).toEqual({
+        instanceId: "claudeAutoW",
+        model: "claude-fable-5-2",
+        options: [
+          { id: "effort", value: "high" },
+          { id: "auto", value: "high" },
+        ],
+      });
+    });
+
+    it("never routes Fable to a Pro account, which would bill it as credits", () => {
+      const fableSpent = withWindow(maxW, fableWindow(100));
+      for (const providers of [[proB], [proB, fableSpent]]) {
+        expect(high(providers)?.selection).toMatchObject({
+          model: "claude-opus-5-5",
+          options: [
+            { id: "effort", value: "max" },
+            { id: "auto", value: "high" },
+          ],
+        });
+      }
+      const onProFable = {
+        instanceId: ProviderInstanceId.make("claudeAutoB"),
+        model: "claude-fable-5-2",
+      };
+      expect(high([proB], onProFable)).toMatchObject({
+        sticky: false,
+        selection: { model: "claude-opus-5-5" },
+      });
+    });
+
+    it("moves a thread from Opus to Fable when its level becomes High", () => {
+      // The screenshot case: a thread on the plain ClaudeW login running Opus at medium.
+      const plainW = { ...maxW, instanceId: ProviderInstanceId.make("claudeAgent_claudew") };
+      const { displayName: _name, ...unaware } = plainW;
+      const onOpus = {
+        instanceId: ProviderInstanceId.make("claudeAgent_claudew"),
+        model: "claude-opus-5-5",
+        options: [
+          { id: "effort", value: "medium" },
+          { id: "auto", value: "medium" },
+        ],
+      };
+      expect(high([proB, unaware as ServerProvider, maxW], onOpus)).toMatchObject({
+        sticky: false,
+        selection: { instanceId: "claudeAutoW", model: "claude-fable-5-2" },
+      });
     });
   });
 
@@ -976,7 +1007,7 @@ describe("resolveAutoModelSelection", () => {
         providers,
         now,
       })?.selection.model;
-    expect(pick("auto-high")).toBe("claude-fable-5-2");
+    expect(pick("auto-high")).toBe("claude-opus-5-5");
     expect(pick("auto-medium")).toBe("claude-opus-5-5");
     expect(pick("auto-low")).toBe("claude-sonnet-5-5");
     expect(isAutoModelSlug("auto-low")).toBe(true);

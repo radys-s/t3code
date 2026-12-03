@@ -31,12 +31,20 @@ interface AutoCandidate {
   readonly model: string;
   /** The candidate's own reasoning effort for this level. */
   readonly effort: string;
+  /** Runs only on accounts whose plan gives the model its own weekly allowance (see `fable`). */
+  readonly ownAllowance?: true;
 }
 
 const claude = (model: string, effort: string): AutoCandidate => ({
   driver: "claudeAgent",
   model,
   effort,
+});
+/** Fable counts against the plan only on Max and Team premium seats (its own weekly allowance);
+ * Pro bills it as usage credits, so Auto never routes it there. */
+const fable = (effort: string): AutoCandidate => ({
+  ...claude("claude-fable-5-2", effort),
+  ownAllowance: true,
 });
 const codex = (model: string, effort: string): AutoCandidate => ({
   driver: "codex",
@@ -57,8 +65,9 @@ const antigravity = (model: string, effort: string): AutoCandidate => ({
  */
 const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCandidate>>>> = {
   high: [
-    // Fable leads on ties; a Claude Max account (ClaudeW) carries its heavier usage.
-    [claude("claude-fable-5-2", "high"), claude("claude-opus-5-5", "max")],
+    // Its own tier, so a thread on Opus returns to Fable once an account has Fable room.
+    [fable("high")],
+    [claude("claude-opus-5-5", "max")],
     [
       codex("gpt-6.2-astra", "high"),
       codex("gpt-6-astra", "high"),
@@ -78,8 +87,7 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
       antigravity("gemini-4-hydrogen", "high"),
     ],
     [
-      // Fable shares the Claude account with Opus; it covers an Opus-only weekly window.
-      claude("claude-fable-5-2", "medium"),
+      fable("medium"),
       claude("claude-sonnet-5-5", "medium"),
       codex("gpt-6.1-sol", "medium"),
       antigravity("claude-opus-4-6-thinking", "medium"),
@@ -424,6 +432,16 @@ function isAutoAware(provider: ServerProvider): boolean {
   return /^auto\b/i.test(provider.displayName ?? "");
 }
 
+/** Whether the plan gives `model` its own weekly allowance: Claude reports it as `seven_day_<model>`. */
+function hasOwnAllowance(provider: ServerProvider, model: string): boolean {
+  return (provider.usageLimits?.windows ?? []).some(
+    (window) =>
+      window.kind === "weekly" &&
+      window.id.startsWith("seven_day_") &&
+      usageWindowLimitsModel(provider, window, model),
+  );
+}
+
 function usable(provider: ServerProvider, model: string, now: number): boolean {
   return (
     provider.enabled &&
@@ -702,16 +720,21 @@ export function resolveAutoModelSelection(
   const tiers = AUTO_TIERS[level];
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
-  const open = (provider: ServerProvider, model: string) =>
-    usable(provider, model, input.now) &&
-    !input.blocked?.(provider.instanceId, model, autoQuotaPool(provider.driver, model));
+  const open = (provider: ServerProvider, candidate: AutoCandidate) =>
+    usable(provider, candidate.model, input.now) &&
+    (!candidate.ownAllowance || hasOwnAllowance(provider, candidate.model)) &&
+    !input.blocked?.(
+      provider.instanceId,
+      candidate.model,
+      autoQuotaPool(provider.driver, candidate.model),
+    );
   const optionsIn = (tier: ReadonlyArray<AutoCandidate>, allowOverCap: boolean) =>
     tier.flatMap((candidate, order) =>
       providers
         .filter(
           (provider) =>
             provider.driver === (candidate.driver as ProviderDriverKind) &&
-            open(provider, candidate.model) &&
+            open(provider, candidate) &&
             (allowOverCap || !overDailyCap(provider, candidate.model, input)),
         )
         .map((provider) => ({ provider, candidate, order })),
@@ -737,7 +760,7 @@ export function resolveAutoModelSelection(
     if (
       provider &&
       candidate &&
-      open(provider, candidate.model) &&
+      open(provider, candidate) &&
       !overDailyCap(provider, candidate.model, input) &&
       budgetRank(provider, candidate.model, input.now) < 2 &&
       !betterHasRoom
