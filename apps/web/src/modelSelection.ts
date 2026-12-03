@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
+import { isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -268,6 +269,15 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  // Auto rows are hidden on extra Auto accounts only to list them once; a thread routed there
+  // still runs at that level, so hiding must not swap it for another model.
+  if (
+    typeof selectedModel === "string" &&
+    isAutoModelSlug(selectedModel) &&
+    entry.models.some((m) => m.slug === selectedModel)
+  ) {
+    return selectedModel;
+  }
   const options = getAppModelOptionsForInstance(
     settings,
     entry,

@@ -336,6 +336,33 @@ describe("instance-scoped model selection", () => {
     ).toEqual(["claude-sonnet-4-6", "openai/gpt-5.5"]);
   });
 
+  it("keeps an Auto level row where the Auto rows are hidden", () => {
+    const providers = [
+      provider({
+        instanceId: "claudeAutoW",
+        models: ["claude-fable-5-1", "claude-opus-5-5", "auto-medium"],
+      }),
+    ];
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [ProviderInstanceId.make("claudeAutoW")]: {
+          hiddenModels: ["claude-opus-5-5", "auto-medium"],
+          modelOrder: [],
+        },
+      },
+    };
+
+    expect(
+      resolveAppModelSelectionForInstance(
+        ProviderInstanceId.make("claudeAutoW"),
+        settings,
+        providers,
+        "auto-medium",
+      ),
+    ).toBe("auto-medium");
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({
