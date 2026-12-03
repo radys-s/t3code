@@ -15,6 +15,7 @@ import {
   isAdaptiveAutoSelection,
   routedAutoLevel,
 } from "@t3tools/shared/autoModel";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -161,7 +162,11 @@ export function autoWorkerBench(input: {
       Number.isFinite(resetMs) && resetMs > nowMs
         ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
         : nowMs + LIMIT_COOLDOWN_MS,
-    pool: autoBenchPool(provider, model, nowMs),
+    // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
+    pool:
+      shell.lastErrorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
+        ? autoBenchPool(provider, model, nowMs)
+        : autoQuotaPool(provider.driver, model),
   };
 }
 

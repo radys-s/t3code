@@ -3350,7 +3350,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       });
       const delegateFrom = (
         modelSelection: typeof autoSelection | undefined,
-        target: { readonly providerInstanceId: ProviderInstanceId; readonly model: string },
+        target: { readonly providerInstanceId?: ProviderInstanceId; readonly model: string },
         claudeWeeklyUsed = 10,
       ) =>
         Effect.gen(function* () {
@@ -3423,6 +3423,11 @@ describe("OrchestratorMcpService provider resolution", () => {
       // 70% used with half the week left is behind pace: no quota to spare.
       assert.include(
         failureText(yield* delegateFrom(autoSelection, haiku, 70)),
+        "Every Auto worker is out",
+      );
+      // A bare model must not inherit the parent's login around the spare-quota check.
+      assert.include(
+        failureText(yield* delegateFrom(autoSelection, { model: "claude-haiku-5-5" }, 70)),
         "Every Auto worker is out",
       );
       yield* delegateFrom(autoSelection, haiku);

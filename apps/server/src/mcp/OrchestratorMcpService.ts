@@ -1798,11 +1798,16 @@ const make = Effect.gen(function* () {
     if (
       target?.providerInstanceId === undefined &&
       target?.driverKind === undefined &&
-      target?.model !== undefined
+      target?.model !== undefined &&
+      // A bare Claude worker model would inherit the Auto login and skip the spare-quota pick.
+      !isAutoClaudeWorkerModel(target.model)
     ) {
       return target;
     }
-    const driver = named?.driver ?? target?.driverKind ?? "antigravity";
+    const driver =
+      named?.driver ??
+      target?.driverKind ??
+      (target?.model === undefined ? "antigravity" : "claudeAgent");
     if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
     if (
       driver === "claudeAgent" &&

@@ -330,6 +330,13 @@ describe("autoWorkerBench", () => {
     expect(bench(worker(), provider("claudeAgent", ["seven_day_sonnet"]))?.pool).toBe(
       "claude-sonnet-5-5",
     );
+    // A rate limit with no spent window, or a lapsed plan that takes the whole login with it.
+    expect(bench(worker(), provider("claudeAgent"))?.pool).toBe("claude-sonnet-5-5");
+    const lapsed = worker({
+      lastErrorClass: "other",
+      lastError: "You can't use your Claude subscription",
+    });
+    expect(bench(lapsed, provider("claudeAgent"))?.pool).toBe("*");
     // An overloaded Sonnet worker must not move the Opus or Fable orchestrators off the login.
     const overloaded = worker({ lastErrorClass: "other", lastErrorCode: "overloaded_error" });
     expect(bench(overloaded, provider("claudeAgent"))).toEqual({
