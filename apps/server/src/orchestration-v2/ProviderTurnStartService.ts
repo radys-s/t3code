@@ -44,6 +44,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
+import { makeSkillRouteNoteLoader } from "./SkillRoutes.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -431,6 +432,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const loadSkillRouteNote = yield* makeSkillRouteNoteLoader;
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -2512,6 +2514,8 @@ export const layer: Layer.Layer<
         autoLevel !== undefined && isAdaptiveAutoSelection(run.modelSelection) && newTaskTurn
           ? `Auto Adaptive routed this message to ${autoLevel} effort from a keyword estimate. If the message names no Auto level and the task clearly needs a different effort, do not ask: call t3_thread_send on the same thread with mode "queue" and one short message that starts with "Auto <level>:" (low, medium, or high) and asks to continue the task. Queue once and finish this turn without implementing the task. Otherwise work at this level.`
           : "",
+        // Last, next to the message: agents skip skills named only in their standing rules.
+        newTaskTurn ? yield* loadSkillRouteNote(providerMessage.text, autoLevel) : "",
       ]
         .filter((part) => part !== "")
         .join("\n\n");

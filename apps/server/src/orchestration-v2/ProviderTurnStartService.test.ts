@@ -107,7 +107,10 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
-    Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
+    Layer.mock(ServerConfig.ServerConfig)({
+      stateDir: "/tmp/provider-turn-start-state",
+      worktreesDir,
+    } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
   );
 
@@ -2931,6 +2934,38 @@ effectIt.effect.each([
     expect(sent.endsWith(text)).toBe(true);
     if (!plan && !note && !mismatch) expect(sent).toBe(text);
   }),
+);
+
+effectIt.effect.each([
+  { autoLevel: "medium", driver: "codex", routed: true },
+  { autoLevel: "medium", driver: "claudeAgent", routed: true },
+  { autoLevel: undefined, driver: "antigravity", routed: true },
+  { autoLevel: "medium", driver: "codex", server: true, routed: false },
+] as const)(
+  "sends the matched skill only with a user's message: $autoLevel, $driver, $server",
+  (row) =>
+    Effect.gen(function* () {
+      const text = "Brainstorm a name";
+      const harness = makeLocalCommandHarness({
+        text,
+        driver: row.driver,
+        serverMessage: "server" in row,
+        ...(row.autoLevel === undefined ? {} : { autoLevel: row.autoLevel }),
+        sideChat: { contextRun: "delivered" },
+        fileSystem: FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              '{"skillsDir":"/skills","routes":[{"skill":"brainstorm","match":["brainstorm"]}]}',
+            ),
+        }),
+      });
+      harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+      yield* harness.start;
+      const sent = harness.startTurn.mock.calls[0]?.[0]?.message.text ?? "";
+      expect(sent.includes("matches `brainstorm` (/skills/brainstorm/SKILL.md)")).toBe(row.routed);
+      expect(sent.endsWith(text)).toBe(true);
+    }),
 );
 
 effectIt.effect.each(["before-start", "during-fork"] as const)(
