@@ -46,7 +46,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
-import { isAutoModelSlug } from "@t3tools/shared/autoModel";
+import { autoModelOptionDescriptors, isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -636,14 +636,7 @@ it.layer(
             ...model,
             isCustom: false,
             // Every Auto row offers the fast pace as a switch; Auto High also offers Super.
-            capabilities: {
-              optionDescriptors: [
-                { id: "autoFast", label: "Fast", type: "boolean" as const },
-                ...(model.slug === "auto-high"
-                  ? [{ id: "autoSuper", label: "Super", type: "boolean" as const }]
-                  : []),
-              ],
-            },
+            capabilities: { optionDescriptors: autoModelOptionDescriptors(model.slug) },
           })),
         ]);
         assert.deepStrictEqual(status.skills, [

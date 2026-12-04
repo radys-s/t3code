@@ -182,6 +182,9 @@ it("offers the fast pace as a switch on an Auto row and sends it both ways", asy
   await using screen = await render(<AutoColumn />, { router: false });
   // Auto High also offers Super: strong models as workers.
   await expect.element(screen.getByRole("switch", { name: "Super" })).toBeInTheDocument();
+  // Each switch says what it does, so nobody has to know the keywords.
+  await expect.element(screen.getByText(/parallel workers/)).toBeVisible();
+  await expect.element(screen.getByText(/strong models/)).toBeVisible();
   const fast = screen.getByRole("switch", { name: "Fast" });
   await expect.element(fast).toHaveAttribute("aria-checked", "false");
 

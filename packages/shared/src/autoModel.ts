@@ -206,9 +206,21 @@ export function isAutoModelSlug(slug: string | null | undefined): boolean {
 /** The switches an Auto row offers in pickers: Fast on every row, Super on Auto High only. */
 export function autoModelOptionDescriptors(slug: string) {
   return [
-    { id: AUTO_FAST_OPTION_ID, label: "Fast", type: "boolean" as const },
+    {
+      id: AUTO_FAST_OPTION_ID,
+      label: "Fast",
+      description: "More work goes to parallel workers; the lead thinks one step lower.",
+      type: "boolean" as const,
+    },
     ...(slug === `${AUTO_MODEL_SLUG}-high`
-      ? [{ id: AUTO_SUPER_OPTION_ID, label: "Super", type: "boolean" as const }]
+      ? [
+          {
+            id: AUTO_SUPER_OPTION_ID,
+            label: "Super",
+            description: "Workers may be strong models (Sonnet, Opus, GPT). Uses more quota.",
+            type: "boolean" as const,
+          },
+        ]
       : []),
   ];
 }

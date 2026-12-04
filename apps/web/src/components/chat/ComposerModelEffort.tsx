@@ -505,19 +505,31 @@ function OptionSwitchRow(props: {
   const { descriptor, traits } = props;
   const checked = descriptor.currentValue === true;
   return (
-    <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
-      <OptionRowText
-        label={descriptor.label}
-        value={checked ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`}
-      />
-      <Switch
-        size="sm"
-        checked={checked}
-        onCheckedChange={(next) => traits.changeBoolean(descriptor.id, next)}
-        aria-label={descriptor.label}
-        data-effort-row
-        tabIndex={props.tabStop ? 0 : -1}
-      />
+    <label
+      className={cn(
+        OPTION_ROW,
+        "flex-col items-stretch gap-1 has-focus-visible:bg-foreground/[0.09]",
+      )}
+    >
+      <span className="flex items-center gap-2">
+        <OptionRowText
+          label={descriptor.label}
+          value={
+            checked ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`
+          }
+        />
+        <Switch
+          size="sm"
+          checked={checked}
+          onCheckedChange={(next) => traits.changeBoolean(descriptor.id, next)}
+          aria-label={descriptor.label}
+          data-effort-row
+          tabIndex={props.tabStop ? 0 : -1}
+        />
+      </span>
+      {descriptor.description ? (
+        <span className="text-pretty text-muted-foreground text-xs">{descriptor.description}</span>
+      ) : null}
     </label>
   );
 }
