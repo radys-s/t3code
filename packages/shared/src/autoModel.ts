@@ -868,7 +868,7 @@ export interface AutoWorkerPick {
 
 /**
  * Which worker a delegated task from an Auto thread runs on: as named while it has budget, else
- * the same driver's model with the most room (another OpenCode free model, the other Antigravity
+ * the same driver's model with the most room (OpenRouter free before Zen free, the other Antigravity
  * account, the Claude login furthest ahead of its weekly pace). With no target, the private-code
  * worker with the most room. Null when nothing has room.
  */
@@ -893,8 +893,6 @@ export function pickAutoWorker(input: {
       : driver === "claudeAgent"
         ? CLAUDE_WORKER_MODELS[0]
         : undefined);
-  const preferOpenRouter =
-    driver === "opencode" && (wantedModel === undefined || isOpenRouterFreeModel(wantedModel));
   const candidates = input.providers
     .filter((provider) => provider.driver === driver)
     .flatMap((provider) =>
@@ -906,7 +904,7 @@ export function pickAutoWorker(input: {
         .map((model) => {
           const pool = autoQuotaPool(driver, model);
           const left = workerRoom(provider, model, input.now, input.turnsToday);
-          const priority = preferOpenRouter && isOpenRouterFreeModel(model) ? 1 : 0;
+          const priority = isOpenRouterFreeModel(model) ? 1 : 0;
           return { instanceId: provider.instanceId, model, pool, left, priority };
         }),
     )

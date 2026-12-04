@@ -1530,6 +1530,21 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "b", model: otherOpenRouter });
   });
 
+  it("moves a job from a benched Zen model to OpenRouter before another Zen model", () => {
+    const openrouter = "openrouter/example/model:free";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("free", ["opencode/big-pickle", "opencode/other-free", openrouter]),
+        ],
+        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (_instanceId, pool) => pool === "opencode/big-pickle",
+      }),
+    ).toEqual({ instanceId: "free", model: openrouter });
+  });
+
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
