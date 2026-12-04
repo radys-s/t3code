@@ -796,6 +796,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       },
     },
     {
+      name: "OpenCode's typed free quota failure (429)",
+      failureClass: "usage_limit",
+      error: {
+        type: "provider.free-limit",
+        message:
+          "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+        status: 429,
+      },
+    },
+    {
       name: "a Claude limit without a reset timestamp",
       failureClass: "usage_limit",
       error: {
