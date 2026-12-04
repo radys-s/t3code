@@ -148,7 +148,7 @@ it("focuses a reasoning level by its first letter without selecting it", async (
     .toHaveAttribute("aria-checked", "true");
 });
 
-it("offers the fast pace as a switch on an Auto row and sends it both ways", async () => {
+it("offers Swarm as a switch on an Auto row and sends it both ways", async () => {
   const sent: Array<ReadonlyArray<ProviderOptionSelection> | undefined> = [];
   function AutoColumn() {
     const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
@@ -183,19 +183,19 @@ it("offers the fast pace as a switch on an Auto row and sends it both ways", asy
   // Auto High also offers Super: strong models as workers.
   await expect.element(screen.getByRole("switch", { name: "Super" })).toBeInTheDocument();
   // Each switch says what it does, so nobody has to know the keywords.
-  await expect.element(screen.getByText(/parallel workers/)).toBeVisible();
+  await expect.element(screen.getByText(/Up to 10 free workers/)).toBeVisible();
   await expect.element(screen.getByText(/strong models/)).toBeVisible();
-  const fast = screen.getByRole("switch", { name: "Fast" });
-  await expect.element(fast).toHaveAttribute("aria-checked", "false");
+  const swarm = screen.getByRole("switch", { name: "Swarm" });
+  await expect.element(swarm).toHaveAttribute("aria-checked", "false");
 
-  await userEvent.click(screen.getByText("Fast"));
-  await expect.element(fast).toHaveAttribute("aria-checked", "true");
-  await userEvent.click(screen.getByText("Fast"));
-  await expect.element(fast).toHaveAttribute("aria-checked", "false");
-  // Off is sent as false, so it also ends a pace the thread got from "auto fast" in a message.
-  const fastSent = sent.map((options) => options?.find((option) => option.id === "autoFast"));
-  expect(fastSent).toEqual([
-    { id: "autoFast", value: true },
-    { id: "autoFast", value: false },
+  await userEvent.click(screen.getByText("Swarm"));
+  await expect.element(swarm).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(screen.getByText("Swarm"));
+  await expect.element(swarm).toHaveAttribute("aria-checked", "false");
+  // Off is sent as false, so it also ends a swarm the thread got from "auto swarm" in a message.
+  const swarmSent = sent.map((options) => options?.find((option) => option.id === "autoSwarm"));
+  expect(swarmSent).toEqual([
+    { id: "autoSwarm", value: true },
+    { id: "autoSwarm", value: false },
   ]);
 });

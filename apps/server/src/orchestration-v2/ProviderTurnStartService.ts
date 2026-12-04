@@ -3,7 +3,7 @@ import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   autoOrchestratorNote,
-  isFastAutoSelection,
+  isSwarmAutoSelection,
   isSuperAutoSelection,
   isAdaptiveAutoSelection,
   routedAutoLevel,
@@ -2503,7 +2503,7 @@ export const layer: Layer.Layer<
         autoLevel !== undefined && taskTurn && session.driver !== "claudeAgent"
           ? autoOrchestratorNote(
               autoLevel,
-              isFastAutoSelection(run.modelSelection),
+              isSwarmAutoSelection(run.modelSelection),
               isSuperAutoSelection(run.modelSelection),
             )
           : "",

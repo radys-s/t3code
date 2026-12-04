@@ -1806,9 +1806,9 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
-  it("shows an Auto thread's fast pace from the thread and from a pending toggle", () => {
+  it("shows an Auto thread's Swarm switch from the thread and from a pending toggle", () => {
     const auto = ProviderInstanceId.make("claudeAuto");
-    const fast = (value: boolean) => [{ id: "autoFast", value }];
+    const swarm = (value: boolean) => [{ id: "autoSwarm", value }];
     const derive = (
       threadOptions: NonNullable<ModelSelection["options"]> | undefined,
       draftOptions?: NonNullable<ModelSelection["options"]>,
@@ -1841,7 +1841,7 @@ describe("composerDraftStore modelSelection", () => {
         ],
         selectedProvider: CLAUDE_AGENT_DRIVER,
         selectedInstanceId: auto,
-        // What the chat view passes for a routed thread: its Auto level, with the pace.
+        // What the chat view passes for a routed thread: its Auto level, with its switches.
         threadModelSelection: {
           instanceId: auto,
           model: "auto-high",
@@ -1851,10 +1851,10 @@ describe("composerDraftStore modelSelection", () => {
         settings: DEFAULT_UNIFIED_SETTINGS,
       }).modelOptions?.[auto];
 
-    expect(derive(fast(true))).toEqual(fast(true));
-    expect(derive(undefined, fast(true))).toEqual(fast(true));
-    // Switching it off in the composer wins over the thread's running pace.
-    expect(derive(fast(true), fast(false))).toEqual(fast(false));
+    expect(derive(swarm(true))).toEqual(swarm(true));
+    expect(derive(undefined, swarm(true))).toEqual(swarm(true));
+    // Switching it off in the composer wins over what the thread runs with.
+    expect(derive(swarm(true), swarm(false))).toEqual(swarm(false));
   });
 
   it("retains an unavailable provider pick through differing durable model updates", () => {

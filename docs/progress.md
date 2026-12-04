@@ -501,3 +501,24 @@ fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
 - Free-worker review of the earlier commits found two real things, both fixed: the composer guard from `a91725ae1f` never ran in the app (removed), and a keyword at the end of a CRLF line did not match. It also noted that `create_threads` from an Auto thread skips the worker rules; that is older than this work and left open, since it starts top-level threads the user asked for, not worker jobs.
 - 85 router tests, 216 orchestrator and registry tests and 3 effort-column browser tests pass; `check:changed` passed all 76 test files, then its typecheck step was fixed in two test files. Not measured: whether Super changes results enough to be worth its quota, and none of this was clicked through in a running app.
 - Next: a real Auto High task with "auto super", watching which accounts the strong workers land on.
+
+## 2026-12-04 — Fast becomes Swarm
+
+**What and why.** Tomáš pointed out that "Fast" named the wrong thing: its real effect was
+pushing work onto weak free workers. He chose the name Swarm, a lead that keeps its full
+effort, and caps of 2 / 5 / 10 workers (low / medium / high).
+
+- The switch, the keyword (`auto swarm`) and the prompt line (`Auto workers: swarm.`) are
+  renamed; the option id is `autoSwarm`. "auto fast" is no longer a command. No thread in
+  the live database had the old option stored, so there is no migration.
+- The effort drop is gone. With many weak workers the lead's review is the only quality
+  gate, so it no longer thinks one notch lower at the same moment.
+- The note now tells the lead to split the work into small independent briefs, use free
+  workers, and read every worker diff.
+- Same day, earlier (`4e9e9c14a7`): the switches did nothing on a thread Auto had already
+  routed, because a pending Auto pick was compared to the thread by level only and dropped
+  as already applied. Found by reproducing it in the dev app.
+
+**Not enforced.** The worker cap is a prompt rule; the server does not count workers.
+**Not measured.** Whether ten free workers finish a real task faster or better than three.
+The free daily budgets (OpenCode 100 per model, OpenRouter 50 shared) bound it.

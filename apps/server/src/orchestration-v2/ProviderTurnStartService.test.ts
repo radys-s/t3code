@@ -481,7 +481,7 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly autoLevel?: "high" | "medium";
   readonly adaptive?: boolean;
-  readonly fast?: boolean;
+  readonly swarm?: boolean;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -569,7 +569,7 @@ function makeLocalCommandHarness(input: {
             options: [
               { id: "auto", value: input.autoLevel },
               ...(input.adaptive === true ? [{ id: "autoAdaptive", value: true }] : []),
-              ...(input.fast === true ? [{ id: "autoFast", value: true }] : []),
+              ...(input.swarm === true ? [{ id: "autoSwarm", value: true }] : []),
             ],
           }),
     },
@@ -2911,7 +2911,7 @@ effectIt.effect.each([
     text: "Implement pagination",
     autoLevel: "medium",
     driver: "codex",
-    fast: true,
+    swarm: true,
     plan: false,
     note: true,
     mismatch: true,
@@ -2920,7 +2920,7 @@ effectIt.effect.each([
     text: "Implement pagination",
     autoLevel: "medium",
     driver: "claudeAgent",
-    fast: true,
+    swarm: true,
     plan: false,
     note: false,
     mismatch: true,
@@ -2935,14 +2935,14 @@ effectIt.effect.each([
       serverMessage: "server" in row,
       ...(autoLevel === undefined ? {} : { autoLevel }),
       ...("adaptive" in row ? { adaptive: row.adaptive } : {}),
-      ...("fast" in row ? { fast: row.fast } : {}),
+      ...("swarm" in row ? { swarm: row.swarm } : {}),
       sideChat: { contextRun: "delivered" },
     });
     harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
     yield* harness.start;
     const turn = harness.startTurn.mock.calls[0]?.[0];
     const sent = turn?.message.text ?? "";
-    expect(sent.includes("Auto pace: fast.")).toBe(note && "fast" in row);
+    expect(sent.includes("Auto workers: swarm.")).toBe(note && "swarm" in row);
     expect(sent.includes("Auto High: Before implementation")).toBe(plan);
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
     expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);

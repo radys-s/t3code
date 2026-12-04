@@ -635,7 +635,7 @@ it.layer(
           ].map((model) => ({
             ...model,
             isCustom: false,
-            // Every Auto row offers the fast pace as a switch; Auto High also offers Super.
+            // Every Auto row offers Swarm as a switch; Auto High also offers Super.
             capabilities: { optionDescriptors: autoModelOptionDescriptors(model.slug) },
           })),
         ]);

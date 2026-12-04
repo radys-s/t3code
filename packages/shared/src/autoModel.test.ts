@@ -10,7 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isAutoOrchestratorOnlyTarget,
   autoModelOptionDescriptors,
-  autoPaceNote,
+  autoSwitchNote,
   isSuperAutoSelection,
   pickSuperWorker,
   AUTO_DAILY_TURN_CAPS,
@@ -18,7 +18,7 @@ import {
   autoDailyCap,
   autoLevelSelection,
   autoOrchestratorNote,
-  isFastAutoSelection,
+  isSwarmAutoSelection,
   autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
@@ -1521,7 +1521,7 @@ describe("pickAutoWorker", () => {
   });
 });
 
-describe("fast pace", () => {
+describe("Auto switches", () => {
   const providers = [withWeekly(claude("claudeAuto", 10), 10, inHours(100))];
   const route = (level: string, text?: string, current?: ModelSelection) =>
     resolveAutoModelSelection({
@@ -1537,8 +1537,8 @@ describe("fast pace", () => {
   it("turns Super on at High only, by keyword or switch, until auto normal", () => {
     const strong = route("high", "auto super: build the importer");
     expect(isSuperAutoSelection(strong)).toBe(true);
-    // Super does not change how the orchestrator thinks; that is the fast pace.
-    expect([effort(strong), isFastAutoSelection(strong)]).toEqual(["max", false]);
+    // Super is its own switch: it neither changes the effort nor turns the swarm on.
+    expect([effort(strong), isSwarmAutoSelection(strong)]).toEqual(["max", false]);
     expect(isSuperAutoSelection(route("high", "continue", strong))).toBe(true);
     expect(autoLevelSelection(strong)).toMatchObject({
       model: "auto-high",
@@ -1548,11 +1548,11 @@ describe("fast pace", () => {
     expect(isSuperAutoSelection(route("medium", "auto super"))).toBe(false);
     expect(isSuperAutoSelection(route("high", "why is auto super so slow?"))).toBe(false);
 
-    const both = route("high", "auto fast", strong);
-    expect([isFastAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
-    expect(autoPaceNote(both)).toContain("Auto pace: fast.");
-    expect(autoPaceNote(both)).toContain("Auto workers: super.");
-    expect(autoPaceNote(route("high", "fix it"))).toBeUndefined();
+    const both = route("high", "auto swarm", strong);
+    expect([isSwarmAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
+    expect(autoSwitchNote(both)).toContain("Auto workers: swarm.");
+    expect(autoSwitchNote(both)).toContain("Auto workers: super.");
+    expect(autoSwitchNote(route("high", "fix it"))).toBeUndefined();
     expect(autoOrchestratorNote("high", false, true)).toContain("Auto workers: super.");
     expect(autoOrchestratorNote("medium", false, true)).not.toContain("Auto workers: super.");
 
@@ -1567,11 +1567,22 @@ describe("fast pace", () => {
     })!.selection;
     expect(isSuperAutoSelection(switched)).toBe(true);
     expect(autoModelOptionDescriptors("auto-high").map((option) => option.id)).toEqual([
-      "autoFast",
+      "autoSwarm",
       "autoSuper",
     ]);
     expect(autoModelOptionDescriptors("auto-medium").map((option) => option.id)).toEqual([
-      "autoFast",
+      "autoSwarm",
+    ]);
+    // The switch says how many workers that level's swarm runs.
+    expect(
+      ["auto-low", "auto-medium", "auto-high", "auto-adaptive"].map(
+        (slug) => autoModelOptionDescriptors(slug)[0]?.description,
+      ),
+    ).toEqual([
+      "Up to 2 free workers at once. The lead still plans and reviews.",
+      "Up to 5 free workers at once. The lead still plans and reviews.",
+      "Up to 10 free workers at once. The lead still plans and reviews.",
+      "Many free workers at once. The lead still plans and reviews.",
     ]);
   });
 
@@ -1615,78 +1626,77 @@ describe("fast pace", () => {
     expect(pick([login("a", 10, 60)], sonnet)).toBe("a");
   });
 
-  it("thinks one effort notch lower when the message says auto fast", () => {
+  it("turns the swarm on when the message says auto swarm, at the level's own effort", () => {
     expect(effort(route("high", "fix the tests"))).toBe("max");
     for (const text of [
-      "auto fast: fix the tests",
-      "Auto high fast",
-      "auto-fast-high please",
+      "auto swarm: fix the tests",
+      "Auto high swarm",
+      "auto-swarm-high please",
       // A message pasted with Windows line endings.
-      "refactor it\r\nand make it auto fast\r\nthanks",
+      "refactor it\r\nand make it auto swarm\r\nthanks",
     ]) {
-      const fast = route("high", text);
-      expect([text, effort(fast), isFastAutoSelection(fast)]).toEqual([text, "xhigh", true]);
+      const swarm = route("high", text);
+      // The lead keeps its effort: its review is the quality gate for many weak workers.
+      expect([text, effort(swarm), isSwarmAutoSelection(swarm)]).toEqual([text, "max", true]);
     }
-    expect(effort(route("medium", "auto fast"))).toBe("low");
-    // Low is already the lowest effort; the pace still changes how the work is split.
-    const low = route("low", "auto fast");
-    expect([effort(low), isFastAutoSelection(low)]).toEqual(["low", true]);
+    expect(effort(route("medium", "auto swarm"))).toBe(effort(route("medium", "fix it")));
+    expect(isSwarmAutoSelection(route("low", "auto swarm"))).toBe(true);
   });
 
   it("is not switched on by words that only contain it", () => {
     for (const text of [
-      "make it fast",
-      "auto fastest",
-      "semi-auto fast",
+      "use a swarm",
+      "auto swarming",
+      "semi-auto swarm",
       // A mention inside a sentence is not a command.
-      "why did auto fast switch on by itself?",
-      "the auto high fast keyword needs a test",
-      "autofast",
-      "breakfast",
+      "why did auto swarm switch on by itself?",
+      "the auto high swarm keyword needs a test",
+      "autoswarm",
+      // The switch's old name is no longer a command.
+      "auto fast",
     ]) {
-      expect([text, isFastAutoSelection(route("high", text))]).toEqual([text, false]);
+      expect([text, isSwarmAutoSelection(route("high", text))]).toEqual([text, false]);
     }
   });
 
   it("stays on for the thread until auto normal, and a selection can set it either way", () => {
-    const fast = route("high", "auto fast");
-    expect(isFastAutoSelection(route("high", "continue", fast))).toBe(true);
-    expect(isFastAutoSelection(route("high", undefined, fast))).toBe(true);
-    // The picker reads the pace back from the routed thread, for its Fast toggle.
-    expect(autoLevelSelection(fast)).toMatchObject({
+    const swarm = route("high", "auto swarm");
+    expect(isSwarmAutoSelection(route("high", "continue", swarm))).toBe(true);
+    expect(isSwarmAutoSelection(route("high", undefined, swarm))).toBe(true);
+    // The picker reads the switch back from the routed thread.
+    expect(autoLevelSelection(swarm)).toMatchObject({
       model: "auto-high",
-      options: [{ id: "autoFast", value: true }],
+      options: [{ id: "autoSwarm", value: true }],
     });
-    const normal = route("high", "auto normal", fast);
-    expect([effort(normal), isFastAutoSelection(normal)]).toEqual(["max", false]);
-    const pace = (value: boolean, current?: ModelSelection) =>
+    expect(isSwarmAutoSelection(route("high", "auto normal", swarm))).toBe(false);
+    const picked = (value: boolean, current?: ModelSelection) =>
       resolveAutoModelSelection({
         selection: {
           instanceId: ProviderInstanceId.make("claudeAuto"),
           model: "auto-high",
-          options: [{ id: "autoFast", value }],
+          options: [{ id: "autoSwarm", value }],
         },
         providers,
         now,
         ...(current === undefined ? {} : { current }),
       })!.selection;
-    expect(isFastAutoSelection(pace(true))).toBe(true);
-    expect(isFastAutoSelection(pace(false, fast))).toBe(false);
+    expect(isSwarmAutoSelection(picked(true))).toBe(true);
+    expect(isSwarmAutoSelection(picked(false, swarm))).toBe(false);
   });
 
-  it("names the level next to the pace on Adaptive", () => {
+  it("names the level next to the switch on Adaptive", () => {
     const adaptive = resolveAutoModelSelection({
       selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: "auto-adaptive" },
       providers,
       now,
-      task: { text: "auto fast high: rename the helper" },
+      task: { text: "auto swarm high: rename the helper" },
     });
-    expect([adaptive?.level, isFastAutoSelection(adaptive?.selection)]).toEqual(["high", true]);
+    expect([adaptive?.level, isSwarmAutoSelection(adaptive?.selection)]).toEqual(["high", true]);
   });
 
-  it("tells the orchestrator to delegate everything with one more worker", () => {
-    const workers = (level: "low" | "medium" | "high", fast: boolean) =>
-      /at most (\d) at once/.exec(autoOrchestratorNote(level, fast))?.[1];
+  it("tells a swarm's orchestrator to hand everything to many free workers", () => {
+    const workers = (level: "low" | "medium" | "high", swarm: boolean) =>
+      /at most (\d+) at once/.exec(autoOrchestratorNote(level, swarm))?.[1];
     expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
       "1",
       "2",
@@ -1694,12 +1704,13 @@ describe("fast pace", () => {
     ]);
     expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
       "2",
-      "3",
-      "4",
+      "5",
+      "10",
     ]);
     const note = autoOrchestratorNote("medium", true);
-    expect(note).toContain("Auto pace: fast. Hand every specified piece to a worker");
-    expect(note).toContain("Run up to 3 workers at once");
+    expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
+    expect(note).toContain("Run up to 5 workers at once");
+    expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
     expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
   });

@@ -189,21 +189,21 @@ describe("descriptor helpers", () => {
     expect(draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed())).toBe(
       false,
     );
-    expect(draftModelPickMatchesThread(pick([{ id: "autoFast", value: true }]), routed())).toBe(
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: true }]), routed())).toBe(
       false,
     );
     expect(
-      draftModelPickMatchesThread(pick([{ id: "autoFast", value: false }]), routed("autoFast")),
+      draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: false }]), routed("autoSwarm")),
     ).toBe(false);
     // Once the thread runs with it, the pick is applied; off is the same as unset.
     expect(
       draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed("autoSuper")),
     ).toBe(true);
-    expect(draftModelPickMatchesThread(pick([{ id: "autoFast", value: false }]), routed())).toBe(
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: false }]), routed())).toBe(
       true,
     );
     // A pick that names no switch leaves the thread's switches alone.
-    expect(draftModelPickMatchesThread(pick([]), routed("autoFast", "autoSuper"))).toBe(true);
+    expect(draftModelPickMatchesThread(pick([]), routed("autoSwarm", "autoSuper"))).toBe(true);
   });
 
   it("keeps the options when the current model is picked again", () => {

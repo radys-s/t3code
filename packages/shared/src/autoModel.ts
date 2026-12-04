@@ -19,8 +19,8 @@ const AUTO_MODEL_SLUG = "auto";
 const AUTO_OPTION_ID = "auto";
 const ADAPTIVE_MODEL_SLUG = "auto-adaptive";
 const ADAPTIVE_OPTION_ID = "autoAdaptive";
-/** Fast pace, stamped next to the level: how the work is done, not how smart the model is. */
-const AUTO_FAST_OPTION_ID = "autoFast";
+/** Swarm, stamped next to the level: the work goes to many free workers at once. */
+const AUTO_SWARM_OPTION_ID = "autoSwarm";
 /** Super, stamped at High only: workers may be strong models, not only free and light ones. */
 const AUTO_SUPER_OPTION_ID = "autoSuper";
 const AUTO_LEVELS = ["low", "medium", "high"] as const;
@@ -203,13 +203,14 @@ export function isAutoModelSlug(slug: string | null | undefined): boolean {
   );
 }
 
-/** The switches an Auto row offers in pickers: Fast on every row, Super on Auto High only. */
+/** The switches an Auto row offers in pickers: Swarm on every row, Super on Auto High only. */
 export function autoModelOptionDescriptors(slug: string) {
+  const level = AUTO_LEVELS.find((entry) => slug === `${AUTO_MODEL_SLUG}-${entry}`);
   return [
     {
-      id: AUTO_FAST_OPTION_ID,
-      label: "Fast",
-      description: "More work goes to parallel workers; the lead thinks one step lower.",
+      id: AUTO_SWARM_OPTION_ID,
+      label: "Swarm",
+      description: `${level ? `Up to ${autoWorkerLimit(level, true)}` : "Many"} free workers at once. The lead still plans and reviews.`,
       type: "boolean" as const,
     },
     ...(slug === `${AUTO_MODEL_SLUG}-high`
@@ -248,9 +249,9 @@ function stampedLevel(selection: ModelSelection | null | undefined): AutoLevel |
   return AUTO_LEVELS.find((level) => level === value);
 }
 
-/** The pace a selection asks for: true or false when it says so, undefined when it does not. */
-function fastOption(selection: ModelSelection | null | undefined): boolean | undefined {
-  const value = selection?.options?.find((option) => option.id === AUTO_FAST_OPTION_ID)?.value;
+/** Whether a selection asks for the swarm: true or false when it says so, else undefined. */
+function swarmOption(selection: ModelSelection | null | undefined): boolean | undefined {
+  const value = selection?.options?.find((option) => option.id === AUTO_SWARM_OPTION_ID)?.value;
   return typeof value === "boolean" ? value : undefined;
 }
 
@@ -259,7 +260,7 @@ export function autoSwitchNames(options: ModelSelection["options"]): ReadonlyArr
   const on = (optionId: string) =>
     options?.some(({ id, value }) => id === optionId && value === true) === true;
   return [
-    ...(on(AUTO_FAST_OPTION_ID) ? ["Fast"] : []),
+    ...(on(AUTO_SWARM_OPTION_ID) ? ["Swarm"] : []),
     ...(on(AUTO_SUPER_OPTION_ID) ? ["Super"] : []),
   ];
 }
@@ -274,7 +275,7 @@ function superOption(selection: ModelSelection | null | undefined): boolean | un
  * out keeps the thread's value, and off is the same as unset.
  */
 export function autoSwitchesApplied(pick: ModelSelection, thread: ModelSelection): boolean {
-  return [fastOption, superOption].every((read) => {
+  return [swarmOption, superOption].every((read) => {
     const wanted = read(pick);
     return wanted === undefined || wanted === (read(thread) === true);
   });
@@ -285,19 +286,19 @@ export function isSuperAutoSelection(selection: ModelSelection | null | undefine
   return stampedLevel(selection) === "high" && superOption(selection) === true;
 }
 
-/** Whether a routed Auto thread runs at the fast pace. */
-export function isFastAutoSelection(selection: ModelSelection | null | undefined): boolean {
-  return stampedLevel(selection) !== undefined && fastOption(selection) === true;
+/** Whether a routed Auto thread runs as a swarm. */
+export function isSwarmAutoSelection(selection: ModelSelection | null | undefined): boolean {
+  return stampedLevel(selection) !== undefined && swarmOption(selection) === true;
 }
 
-/** Workers an Auto orchestrator may run at once; the fast pace adds one. */
-function autoWorkerLimit(level: AutoLevel, fast = false): number {
-  return { low: 1, medium: 2, high: 3 }[level] + (fast ? 1 : 0);
+/** Workers an Auto orchestrator may run at once; a swarm runs many more. */
+function autoWorkerLimit(level: AutoLevel, swarm = false): number {
+  return (swarm ? { low: 2, medium: 5, high: 10 } : { low: 1, medium: 2, high: 3 })[level];
 }
 
-/** What the fast pace changes for the orchestrator, for Claude's system prompt and the note. */
-function autoFastNote(level: AutoLevel): string {
-  return `Auto pace: fast. Hand every specified piece to a worker with delegate_task, whatever its size, instead of the usual line thresholds. Keep planning, decisions, review and the final checks yourself, and do a piece yourself only when briefing it would take longer than doing it. Run up to ${autoWorkerLimit(level, true)} workers at once.`;
+/** What a swarm changes for the orchestrator, for Claude's system prompt and the note. */
+function autoSwarmNote(level: AutoLevel): string {
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models: OpenCode free and OpenRouter free models for public code, Hydrogen for private code. Run up to ${autoWorkerLimit(level, true)} workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.`;
 }
 
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
@@ -306,11 +307,11 @@ export const AUTO_SUPER_WORKER_LIMIT = 2;
 const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-sol or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
 /** What a routed thread's switches change for the orchestrator, or undefined when none is on. */
-export function autoPaceNote(selection: ModelSelection | null | undefined): string | undefined {
+export function autoSwitchNote(selection: ModelSelection | null | undefined): string | undefined {
   const level = stampedLevel(selection);
   if (level === undefined) return undefined;
   const notes = [
-    ...(isFastAutoSelection(selection) ? [autoFastNote(level)] : []),
+    ...(isSwarmAutoSelection(selection) ? [autoSwarmNote(level)] : []),
     ...(isSuperAutoSelection(selection) ? [AUTO_SUPER_NOTE] : []),
   ];
   return notes.length > 0 ? notes.join("\n\n") : undefined;
@@ -324,14 +325,14 @@ export function isAutoModelSelection(selection: ModelSelection | null | undefine
  * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
  * file at launch (every driver except Claude). Kept short: it rides on every task turn.
  */
-export function autoOrchestratorNote(level: AutoLevel, fast = false, strong = false): string {
-  const workers = autoWorkerLimit(level, fast);
+export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = false): string {
+  const workers = autoWorkerLimit(level, swarm);
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
     "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
     "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
-    fast
-      ? autoFastNote(level)
+    swarm
+      ? autoSwarmNote(level)
       : {
           low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
           medium:
@@ -354,7 +355,7 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
   selection: T,
 ): T | ModelSelection {
   const level = stampedLevel(selection);
-  const fast = fastOption(selection);
+  const swarm = swarmOption(selection);
   const strong = superOption(selection);
   return selection && level
     ? {
@@ -363,11 +364,11 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
           ? ADAPTIVE_MODEL_SLUG
           : `${AUTO_MODEL_SLUG}-${level}`,
         // The switches ride along so the picker shows what the thread runs at.
-        ...(fast === undefined && strong === undefined
+        ...(swarm === undefined && strong === undefined
           ? {}
           : {
               options: [
-                ...(fast === undefined ? [] : [{ id: AUTO_FAST_OPTION_ID, value: fast }]),
+                ...(swarm === undefined ? [] : [{ id: AUTO_SWARM_OPTION_ID, value: swarm }]),
                 ...(strong === undefined ? [] : [{ id: AUTO_SUPER_OPTION_ID, value: strong }]),
               ],
             }),
@@ -393,7 +394,7 @@ const APPROVAL_WORD =
   "(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)";
 const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s,.!]*$`, "iu");
 
-// A level or pace is a command only where a line starts or ends with it ("auto fast: fix
+// A level or switch is a command only where a line starts or ends with it ("auto swarm: fix
 // the tests", "fix the tests, auto high"). Mid-sentence it is a mention and changes nothing.
 const autoCommand = (words: string) =>
   new RegExp(
@@ -401,10 +402,10 @@ const autoCommand = (words: string) =>
     "iu",
   );
 const LEVEL_WORD = "(?:low|medium|high|max)";
-const PACE_WORD = "(?:fast|super|normal)";
-const EXPLICIT_LEVEL = autoCommand(`(?:${PACE_WORD}[ -])?(${LEVEL_WORD})(?:[ -]${PACE_WORD})?`);
-/** "auto fast" and "auto super" (also next to a level) turn that switch on; "auto normal" turns both off. */
-const EXPLICIT_PACE = autoCommand(`(?:${LEVEL_WORD}[ -])?(${PACE_WORD})(?:[ -]${LEVEL_WORD})?`);
+const SWITCH_WORD = "(?:swarm|super|normal)";
+const EXPLICIT_LEVEL = autoCommand(`(?:${SWITCH_WORD}[ -])?(${LEVEL_WORD})(?:[ -]${SWITCH_WORD})?`);
+/** "auto swarm" and "auto super" (also next to a level) turn that switch on; "auto normal" turns both off. */
+const EXPLICIT_SWITCH = autoCommand(`(?:${LEVEL_WORD}[ -])?(${SWITCH_WORD})(?:[ -]${LEVEL_WORD})?`);
 const namedIn = (pattern: RegExp, text: string) =>
   pattern
     .exec(text)
@@ -412,19 +413,19 @@ const namedIn = (pattern: RegExp, text: string) =>
     .find((value) => value !== undefined)
     ?.toLowerCase();
 
-/** A pace named in the message wins, then one set on the selection, then the thread's current one. */
-function autoFast(
+/** A switch named in the message wins, then one set on the selection, then the thread's current one. */
+function autoSwarm(
   task: AutoTask | undefined,
   selection: ModelSelection,
   current: ModelSelection | null | undefined,
 ): boolean {
-  const named = task && namedIn(EXPLICIT_PACE, task.text);
-  if (named === "fast") return true;
+  const named = task && namedIn(EXPLICIT_SWITCH, task.text);
+  if (named === "swarm") return true;
   if (named === "normal") return false;
-  return fastOption(selection) ?? fastOption(current) ?? false;
+  return swarmOption(selection) ?? swarmOption(current) ?? false;
 }
 
-/** Super follows the same order as the pace, and exists only at High. */
+/** Super follows the same order as the swarm, and exists only at High. */
 function autoSuper(
   level: AutoLevel,
   task: AutoTask | undefined,
@@ -432,18 +433,10 @@ function autoSuper(
   current: ModelSelection | null | undefined,
 ): boolean {
   if (level !== "high") return false;
-  const named = task && namedIn(EXPLICIT_PACE, task.text);
+  const named = task && namedIn(EXPLICIT_SWITCH, task.text);
   if (named === "super") return true;
   if (named === "normal") return false;
   return superOption(selection) ?? superOption(current) ?? false;
-}
-
-const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
-
-/** The fast pace thinks one effort notch below the level's normal effort. */
-function pacedCandidate(candidate: AutoCandidate, fast: boolean): AutoCandidate {
-  const notch = EFFORT_ORDER.indexOf(candidate.effort);
-  return fast && notch > 0 ? { ...candidate, effort: EFFORT_ORDER[notch - 1]! } : candidate;
 }
 
 function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
@@ -637,19 +630,17 @@ function toSelection(
   candidate: AutoCandidate,
   level: AutoLevel,
   adaptive: boolean,
-  fast: boolean,
+  swarm: boolean,
   strong: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
     model: candidate.model,
     options: [
-      ...(effortOptions(provider, pacedCandidate(candidate, fast)) ??
-        effortOptions(provider, candidate) ??
-        []),
+      ...(effortOptions(provider, candidate) ?? []),
       { id: AUTO_OPTION_ID, value: level },
       ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
-      ...(fast ? [{ id: AUTO_FAST_OPTION_ID, value: true }] : []),
+      ...(swarm ? [{ id: AUTO_SWARM_OPTION_ID, value: true }] : []),
       ...(strong ? [{ id: AUTO_SUPER_OPTION_ID, value: true }] : []),
     ],
   };
@@ -999,7 +990,7 @@ export function resolveAutoModelSelection(
       ? adaptiveLevel(input.task, previous)
       : (previous ?? DEFAULT_LEVEL)
     : autoLevelOf(input.selection);
-  const fast = autoFast(input.task, input.selection, input.current);
+  const swarm = autoSwarm(input.task, input.selection, input.current);
   const strong = autoSuper(level, input.task, input.selection, input.current);
   const tiers = AUTO_TIERS[level];
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
@@ -1073,7 +1064,7 @@ export function resolveAutoModelSelection(
       )
     ) {
       return {
-        selection: toSelection(provider, candidate, level, adaptive, fast, strong),
+        selection: toSelection(provider, candidate, level, adaptive, swarm, strong),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -1086,7 +1077,7 @@ export function resolveAutoModelSelection(
       const best = bestIn(optionsIn(tier, allowOverCap));
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level, adaptive, fast, strong),
+          selection: toSelection(best.provider, best.candidate, level, adaptive, swarm, strong),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),

@@ -5,7 +5,7 @@ import {
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
 } from "@t3tools/shared/model";
-import { autoPaceNote, routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoSwitchNote, routedAutoLevel } from "@t3tools/shared/autoModel";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -29,7 +29,7 @@ export interface CompiledClaudeModelSelection {
   readonly pinnedAlias: string | undefined;
   /** The level Auto routed this selection at; undefined for a hand-picked model. */
   readonly autoLevel: string | undefined;
-  /** The fast-pace instruction for the system prompt; undefined at the normal pace. */
+  /** What the thread's Auto switches (Swarm, Super) add to the system prompt; undefined when off. */
   readonly autoPace: string | undefined;
   readonly queryIdentity: string;
 }
@@ -71,7 +71,7 @@ export function compileClaudeModelSelection(
       ? apiModelId
       : undefined;
   const autoLevel = routedAutoLevel(selection);
-  const autoPace = autoPaceNote(selection);
+  const autoPace = autoSwitchNote(selection);
   return {
     apiModelId,
     effort,
