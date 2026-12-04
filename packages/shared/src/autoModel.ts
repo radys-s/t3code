@@ -604,6 +604,15 @@ export function isAutoClaudeWorkerModel(model: string): boolean {
   return CLAUDE_WORKER_MODELS.includes(model);
 }
 
+/** A delegate target Auto keeps for orchestration: Codex, and Claude Opus or Fable on any provider. */
+export function isAutoOrchestratorOnlyTarget(driver: string | undefined, model: string): boolean {
+  return (
+    driver === "codex" ||
+    /opus|fable/i.test(model) ||
+    (driver === "claudeAgent" && !isAutoClaudeWorkerModel(model))
+  );
+}
+
 function isWorkerModel(driver: string, slug: string, wantedModel: string | undefined): boolean {
   if (driver === "opencode") return isOpencodeFreeModel(slug);
   if (driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);

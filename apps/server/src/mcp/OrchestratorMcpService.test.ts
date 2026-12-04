@@ -3350,7 +3350,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       });
       const delegateFrom = (
         modelSelection: typeof autoSelection | undefined,
-        target: { readonly providerInstanceId?: ProviderInstanceId; readonly model: string },
+        target: OrchestratorMcpTarget & { readonly model: string },
         claudeWeeklyUsed = 10,
       ) =>
         Effect.gen(function* () {
@@ -3436,6 +3436,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         ["claude-haiku-5-5"],
       );
       assert.notInclude(failureText(yield* delegateFrom(undefined, opus)), refusal);
+
+      // A linked machine owns its provider list, so the rules judge the named driver and model.
+      const peer = { environmentId: EnvironmentId.make("environment:mcp-auto-peer") };
+      const claude = ProviderDriverKind.make("claudeAgent");
+      assert.include(
+        failureText(yield* delegateFrom(autoSelection, { ...peer, driverKind: claude, ...opus })),
+        refusal,
+      );
+      assert.include(
+        failureText(yield* delegateFrom(autoSelection, { ...peer, model: "claude-haiku-5-5" })),
+        "pass both target.driverKind and target.model",
+      );
     }),
   );
 

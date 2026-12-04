@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isAutoOrchestratorOnlyTarget,
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
   autoDailyCap,
@@ -1571,5 +1572,15 @@ describe("fast pace", () => {
     expect(note).toContain("Run up to 3 workers at once");
     expect(note).not.toContain("over about 15 lines");
     expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
+  });
+
+  it("keeps Codex and every Opus or Fable for orchestration, on any provider", () => {
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-luna")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget(undefined, "claude-fable-5-2")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/big-pickle")).toBe(false);
   });
 });

@@ -1809,7 +1809,7 @@ describe("composerDraftStore modelSelection", () => {
   it("keeps the model Auto routed a thread to where that model is hidden", () => {
     const autoW = ProviderInstanceId.make("claudeAutoW");
     const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: {} });
-    const derive = (options: ModelSelection["options"]) =>
+    const derive = (options: NonNullable<ModelSelection["options"]>) =>
       deriveEffectiveComposerModelState({
         threadStarted: true,
         draft: null,

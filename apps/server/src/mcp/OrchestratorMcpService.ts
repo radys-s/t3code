@@ -72,6 +72,7 @@ import {
   AUTO_WORKER_DRIVERS,
   autoQuotaPool,
   isAutoClaudeWorkerModel,
+  isAutoOrchestratorOnlyTarget,
   isAutoModelSelection,
   pickAutoWorker,
 } from "@t3tools/shared/autoModel";
@@ -1781,6 +1782,9 @@ const make = Effect.gen(function* () {
    * When that pool is empty, Claude Sonnet takes the job on weekly quota an account would
    * otherwise lose. Codex, Opus and Fable targets pass through so the refusal below names the fix.
    */
+  const AUTO_ORCHESTRATOR_REFUSAL =
+    "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators. Delegate to a worker: opencode free models for public code; antigravity gemini-4-hydrogen, or claudeAgent claude-sonnet-5-5 or claude-haiku-5-5, for private code. If none can do it, do the piece yourself.";
+
   const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
     target: OrchestratorMcpTarget | undefined,
     providers: ReadonlyArray<ServerProvider>,
@@ -3097,6 +3101,20 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const caller = yield* loadCallerRecords(scope.thread.threadId, []);
+        if (isAutoModelSelection(caller.thread.modelSelection)) {
+          const { driverKind, model } = input.target;
+          // The peer owns its provider list, so the worker rules can only judge what is named.
+          if (driverKind === undefined || model === undefined) {
+            return yield* failure(
+              "invalid_request",
+              "An Auto thread names its worker on another machine: pass both target.driverKind and target.model.",
+            );
+          }
+          if (isAutoOrchestratorOnlyTarget(driverKind, model)) {
+            return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
+          }
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3158,13 +3176,9 @@ const make = Effect.gen(function* () {
       if (
         !isRetryOfAcceptedDelegation &&
         autoParent &&
-        (targetDriver === "codex" ||
-          (targetDriver === "claudeAgent" && !isAutoClaudeWorkerModel(target.modelSelection.model)))
+        isAutoOrchestratorOnlyTarget(targetDriver, target.modelSelection.model)
       ) {
-        return yield* failure(
-          "invalid_request",
-          "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators. Delegate to a worker: opencode free models for public code; antigravity gemini-4-hydrogen, or claudeAgent claude-sonnet-5-5 or claude-haiku-5-5, for private code. If none can do it, do the piece yourself.",
-        );
+        return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
       }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
