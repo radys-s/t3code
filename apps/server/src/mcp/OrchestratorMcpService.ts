@@ -73,8 +73,13 @@ import {
   autoQuotaPool,
   isAutoClaudeWorkerModel,
   isAutoOrchestratorOnlyTarget,
+  AUTO_SUPER_WORKER_LIMIT,
   isAutoModelSelection,
+  isAutoStrongWorker,
+  isSuperAutoSelection,
   pickAutoWorker,
+  pickSuperWorker,
+  superWorkerHasRoom,
 } from "@t3tools/shared/autoModel";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1785,11 +1790,70 @@ const make = Effect.gen(function* () {
   const AUTO_ORCHESTRATOR_REFUSAL =
     "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators. Delegate to a worker: opencode free models for public code; antigravity gemini-4-hydrogen, or claudeAgent claude-sonnet-5-5 or claude-haiku-5-5, for private code. If none can do it, do the piece yourself.";
 
-  const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
-    target: OrchestratorMcpTarget | undefined,
+  /**
+   * A Super thread's strong worker: the account with quota to spare, or nothing when none has
+   * it or the thread already runs its share of strong workers, and the job takes a normal one.
+   */
+  const superWorkerTarget = Effect.fn("OrchestratorMcpService.superWorkerTarget")(function* (
+    target: OrchestratorMcpTarget,
     providers: ReadonlyArray<ServerProvider>,
-    projectId: OrchestrationV2ThreadProjection["thread"]["projectId"],
+    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
   ) {
+    const driver =
+      providers.find((provider) => provider.instanceId === target.providerInstanceId)?.driver ??
+      target.driverKind;
+    if (driver === undefined || target.model === undefined) return undefined;
+    if (!isAutoStrongWorker(driver, target.model)) return undefined;
+    const { subagents } = yield* loadThreadRecords(parent.thread.id, ["subagents"]);
+    const running = subagents.filter(
+      (task) =>
+        isOrchestrationV2WorkActive(task.status) &&
+        isAutoStrongWorker(task.driver, task.modelSelection?.model ?? task.model ?? ""),
+    ).length;
+    if (running >= AUTO_SUPER_WORKER_LIMIT) return null;
+    const adapterIds = yield* loadOrchestrationCapableInstanceIds();
+    const enabled: Array<ServerProvider> = [];
+    for (const provider of providers) {
+      if (
+        provider.driver === driver &&
+        providerConstraints(provider, adapterIds.has(provider.instanceId)).length === 0 &&
+        (yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId: parent.thread.projectId,
+          instanceId: provider.instanceId,
+        }))
+      ) {
+        enabled.push(provider);
+      }
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const pick = pickSuperWorker({
+      providers: enabled,
+      driver,
+      model: target.model,
+      now,
+      blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+    });
+    if (pick === null) return null;
+    const { driverKind: _driverKind, ...rest } = target;
+    return { ...rest, providerInstanceId: ProviderInstanceId.make(pick.instanceId) };
+  });
+
+  const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
+    requested: OrchestratorMcpTarget | undefined,
+    providers: ReadonlyArray<ServerProvider>,
+    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+  ) {
+    const projectId = parent.thread.projectId;
+    const strong =
+      requested !== undefined && isSuperAutoSelection(parent.thread.modelSelection)
+        ? yield* superWorkerTarget(requested, providers, parent)
+        : undefined;
+    if (strong) return strong;
+    // No strong worker to give: Sonnet keeps its spare-quota rule, the rest take the default worker.
+    const target =
+      strong === null && requested?.model !== undefined && !isAutoClaudeWorkerModel(requested.model)
+        ? undefined
+        : requested;
     const named = providers.find((provider) => provider.instanceId === target?.providerInstanceId);
     // Let resolveTarget report invalid provider targets before Auto chooses a fallback.
     if (
@@ -3103,6 +3167,7 @@ const make = Effect.gen(function* () {
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         const caller = yield* loadCallerRecords(scope.thread.threadId, []);
         if (isAutoModelSelection(caller.thread.modelSelection)) {
+          const superParent = isSuperAutoSelection(caller.thread.modelSelection);
           const { driverKind, model } = input.target;
           // The peer owns its provider list, so the worker rules can only judge what is named.
           if (driverKind === undefined || model === undefined) {
@@ -3111,7 +3176,7 @@ const make = Effect.gen(function* () {
               "An Auto thread names its worker on another machine: pass both target.driverKind and target.model.",
             );
           }
-          if (isAutoOrchestratorOnlyTarget(driverKind, model)) {
+          if (isAutoOrchestratorOnlyTarget(driverKind, model, superParent)) {
             return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
           }
         }
@@ -3159,7 +3224,7 @@ const make = Effect.gen(function* () {
       const autoParent = isAutoModelSelection(parent.thread.modelSelection);
       const workerTarget =
         autoParent && !isRetryOfAcceptedDelegation
-          ? yield* autoWorkerTarget(input.target, providers, parent.thread.projectId)
+          ? yield* autoWorkerTarget(input.target, providers, parent)
           : input.target;
       const target = yield* resolveTargetRechecking({
         parent,
@@ -3170,15 +3235,34 @@ const make = Effect.gen(function* () {
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
       // Auto spends Codex, Opus and Fable on orchestration; light and free models do the delegated work.
-      const targetDriver = providers.find(
+      const targetProvider = providers.find(
         (provider) => provider.instanceId === target.modelSelection.instanceId,
-      )?.driver;
+      );
+      const targetDriver = targetProvider?.driver;
+      const superParent = isSuperAutoSelection(parent.thread.modelSelection);
       if (
         !isRetryOfAcceptedDelegation &&
         autoParent &&
-        isAutoOrchestratorOnlyTarget(targetDriver, target.modelSelection.model)
+        isAutoOrchestratorOnlyTarget(targetDriver, target.modelSelection.model, superParent)
       ) {
         return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
+      }
+      // A model only Super opens runs on an account with quota to spare, however it was named.
+      if (
+        !isRetryOfAcceptedDelegation &&
+        autoParent &&
+        targetProvider !== undefined &&
+        isAutoOrchestratorOnlyTarget(targetDriver, target.modelSelection.model) &&
+        !superWorkerHasRoom(
+          targetProvider,
+          target.modelSelection.model,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        )
+      ) {
+        return yield* failure(
+          "provider_unavailable",
+          "That account is too short on quota for a strong worker. Omit target.providerInstanceId so Auto picks the account, or use a normal worker.",
+        );
       }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,

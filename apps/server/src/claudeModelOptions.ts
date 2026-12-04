@@ -5,7 +5,7 @@ import {
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
 } from "@t3tools/shared/model";
-import { autoFastNote, isFastAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoPaceNote, routedAutoLevel } from "@t3tools/shared/autoModel";
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -71,8 +71,7 @@ export function compileClaudeModelSelection(
       ? apiModelId
       : undefined;
   const autoLevel = routedAutoLevel(selection);
-  const autoPace =
-    autoLevel !== undefined && isFastAutoSelection(selection) ? autoFastNote(autoLevel) : undefined;
+  const autoPace = autoPaceNote(selection);
   return {
     apiModelId,
     effort,

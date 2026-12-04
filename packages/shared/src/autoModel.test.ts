@@ -9,6 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isAutoOrchestratorOnlyTarget,
+  autoModelOptionDescriptors,
+  autoPaceNote,
+  isSuperAutoSelection,
+  pickSuperWorker,
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
   autoDailyCap,
@@ -1530,9 +1534,96 @@ describe("fast pace", () => {
   const effort = (selection: ModelSelection) =>
     selection.options?.find((option) => option.id === "effort")?.value;
 
+  it("turns Super on at High only, by keyword or switch, until auto normal", () => {
+    const strong = route("high", "auto super: build the importer");
+    expect(isSuperAutoSelection(strong)).toBe(true);
+    // Super does not change how the orchestrator thinks; that is the fast pace.
+    expect([effort(strong), isFastAutoSelection(strong)]).toEqual(["max", false]);
+    expect(isSuperAutoSelection(route("high", "continue", strong))).toBe(true);
+    expect(autoLevelSelection(strong)).toMatchObject({
+      model: "auto-high",
+      options: [{ id: "autoSuper", value: true }],
+    });
+    expect(isSuperAutoSelection(route("high", "auto normal", strong))).toBe(false);
+    expect(isSuperAutoSelection(route("medium", "auto super"))).toBe(false);
+    expect(isSuperAutoSelection(route("high", "why is auto super so slow?"))).toBe(false);
+
+    const both = route("high", "auto fast", strong);
+    expect([isFastAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
+    expect(autoPaceNote(both)).toContain("Auto pace: fast.");
+    expect(autoPaceNote(both)).toContain("Auto workers: super.");
+    expect(autoPaceNote(route("high", "fix it"))).toBeUndefined();
+    expect(autoOrchestratorNote("high", false, true)).toContain("Auto workers: super.");
+    expect(autoOrchestratorNote("medium", false, true)).not.toContain("Auto workers: super.");
+
+    const switched = resolveAutoModelSelection({
+      selection: {
+        instanceId: ProviderInstanceId.make("claudeAuto"),
+        model: "auto-high",
+        options: [{ id: "autoSuper", value: true }],
+      },
+      providers,
+      now,
+    })!.selection;
+    expect(isSuperAutoSelection(switched)).toBe(true);
+    expect(autoModelOptionDescriptors("auto-high").map((option) => option.id)).toEqual([
+      "autoFast",
+      "autoSuper",
+    ]);
+    expect(autoModelOptionDescriptors("auto-medium").map((option) => option.id)).toEqual([
+      "autoFast",
+    ]);
+  });
+
+  it("gives a Super thread strong workers only on accounts with quota to spare", () => {
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-fable-5-2", true)).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking", true)).toBe(
+      true,
+    );
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-astra", true)).toBe(true);
+
+    const login = (id: string, fiveHourUsed: number, weeklyUsed: number, name = id) => ({
+      ...withWeekly(claude(id, fiveHourUsed), weeklyUsed, inHours(84)),
+      displayName: name,
+    });
+    const pick = (logins: ReadonlyArray<ServerProvider>, model: string) =>
+      pickSuperWorker({
+        providers: logins,
+        driver: "claudeAgent",
+        model,
+        now,
+        blocked: () => false,
+      })?.instanceId;
+    const sonnet = "claude-sonnet-5-5";
+    // The login with a Fable allowance carries the orchestrator, so another one goes first.
+    const w = withWindow(login("w", 5, 5), {
+      id: "seven_day_fable",
+      kind: "weekly",
+      label: "Weekly · Fable",
+      usedPercent: 3,
+      resetsAt: inHours(84),
+    });
+    expect(pick([w, login("a", 40, 30)], sonnet)).toBe("a");
+    expect(pick([w, login("a", 80, 30)], sonnet)).toBe("w");
+    // An "Auto…" instance carries the orchestrator prompt and never runs a worker.
+    expect(pick([login("auto", 5, 5, "Auto W")], sonnet)).toBeUndefined();
+    // Half the week is left: 30% used is ahead of pace, 60% is behind and has no Opus to spare.
+    expect(pick([login("a", 10, 30)], "claude-opus-5-5")).toBe("a");
+    expect(pick([login("a", 10, 60)], "claude-opus-5-5")).toBeUndefined();
+    expect(pick([login("a", 10, 60)], sonnet)).toBe("a");
+  });
+
   it("thinks one effort notch lower when the message says auto fast", () => {
     expect(effort(route("high", "fix the tests"))).toBe("max");
-    for (const text of ["auto fast: fix the tests", "Auto high fast", "auto-fast-high please"]) {
+    for (const text of [
+      "auto fast: fix the tests",
+      "Auto high fast",
+      "auto-fast-high please",
+      // A message pasted with Windows line endings.
+      "refactor it\r\nand make it auto fast\r\nthanks",
+    ]) {
       const fast = route("high", text);
       expect([text, effort(fast), isFastAutoSelection(fast)]).toEqual([text, "xhigh", true]);
     }

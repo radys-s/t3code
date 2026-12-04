@@ -21,6 +21,8 @@ const ADAPTIVE_MODEL_SLUG = "auto-adaptive";
 const ADAPTIVE_OPTION_ID = "autoAdaptive";
 /** Fast pace, stamped next to the level: how the work is done, not how smart the model is. */
 const AUTO_FAST_OPTION_ID = "autoFast";
+/** Super, stamped at High only: workers may be strong models, not only free and light ones. */
+const AUTO_SUPER_OPTION_ID = "autoSuper";
 const AUTO_LEVELS = ["low", "medium", "high"] as const;
 type AutoLevel = (typeof AUTO_LEVELS)[number];
 const DEFAULT_LEVEL: AutoLevel = "medium";
@@ -201,10 +203,15 @@ export function isAutoModelSlug(slug: string | null | undefined): boolean {
   );
 }
 
-/** The options an Auto row offers in pickers: the fast pace as a toggle. */
-export const AUTO_MODEL_OPTION_DESCRIPTORS = [
-  { id: AUTO_FAST_OPTION_ID, label: "Fast", type: "boolean" as const },
-];
+/** The switches an Auto row offers in pickers: Fast on every row, Super on Auto High only. */
+export function autoModelOptionDescriptors(slug: string) {
+  return [
+    { id: AUTO_FAST_OPTION_ID, label: "Fast", type: "boolean" as const },
+    ...(slug === `${AUTO_MODEL_SLUG}-high`
+      ? [{ id: AUTO_SUPER_OPTION_ID, label: "Super", type: "boolean" as const }]
+      : []),
+  ];
+}
 
 /** The Auto rows appended to provider catalogs. */
 export const AUTO_LEVEL_MODELS = [
@@ -235,9 +242,24 @@ function fastOption(selection: ModelSelection | null | undefined): boolean | und
   return typeof value === "boolean" ? value : undefined;
 }
 
-/** Whether an Auto row's options ask for the fast pace, for the picker's label. */
-export function asksForAutoFast(options: ModelSelection["options"]): boolean {
-  return options?.some(({ id, value }) => id === AUTO_FAST_OPTION_ID && value === true) === true;
+/** The switches an Auto row's options turn on, as words for the picker's label. */
+export function autoSwitchNames(options: ModelSelection["options"]): ReadonlyArray<string> {
+  const on = (optionId: string) =>
+    options?.some(({ id, value }) => id === optionId && value === true) === true;
+  return [
+    ...(on(AUTO_FAST_OPTION_ID) ? ["Fast"] : []),
+    ...(on(AUTO_SUPER_OPTION_ID) ? ["Super"] : []),
+  ];
+}
+
+function superOption(selection: ModelSelection | null | undefined): boolean | undefined {
+  const value = selection?.options?.find((option) => option.id === AUTO_SUPER_OPTION_ID)?.value;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** Whether a routed Auto thread may use strong workers. Only Auto High can. */
+export function isSuperAutoSelection(selection: ModelSelection | null | undefined): boolean {
+  return stampedLevel(selection) === "high" && superOption(selection) === true;
 }
 
 /** Whether a routed Auto thread runs at the fast pace. */
@@ -251,8 +273,24 @@ function autoWorkerLimit(level: AutoLevel, fast = false): number {
 }
 
 /** What the fast pace changes for the orchestrator, for Claude's system prompt and the note. */
-export function autoFastNote(level: AutoLevel): string {
+function autoFastNote(level: AutoLevel): string {
   return `Auto pace: fast. Hand every specified piece to a worker with delegate_task, whatever its size, instead of the usual line thresholds. Keep planning, decisions, review and the final checks yourself, and do a piece yourself only when briefing it would take longer than doing it. Run up to ${autoWorkerLimit(level, true)} workers at once.`;
+}
+
+/** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
+export const AUTO_SUPER_WORKER_LIMIT = 2;
+
+const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-sol or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
+
+/** What a routed thread's switches change for the orchestrator, or undefined when none is on. */
+export function autoPaceNote(selection: ModelSelection | null | undefined): string | undefined {
+  const level = stampedLevel(selection);
+  if (level === undefined) return undefined;
+  const notes = [
+    ...(isFastAutoSelection(selection) ? [autoFastNote(level)] : []),
+    ...(isSuperAutoSelection(selection) ? [AUTO_SUPER_NOTE] : []),
+  ];
+  return notes.length > 0 ? notes.join("\n\n") : undefined;
 }
 
 export function isAutoModelSelection(selection: ModelSelection | null | undefined): boolean {
@@ -263,7 +301,7 @@ export function isAutoModelSelection(selection: ModelSelection | null | undefine
  * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
  * file at launch (every driver except Claude). Kept short: it rides on every task turn.
  */
-export function autoOrchestratorNote(level: AutoLevel, fast = false): string {
+export function autoOrchestratorNote(level: AutoLevel, fast = false, strong = false): string {
   const workers = autoWorkerLimit(level, fast);
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
@@ -278,6 +316,7 @@ export function autoOrchestratorNote(level: AutoLevel, fast = false): string {
           high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
         }[level],
     `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers, antigravity for private-code workers, or claudeAgent with claude-sonnet-5-5 or claude-haiku-5-5 for private work that needs a stronger model. Auto picks an eligible model and account; Claude works only on weekly quota an account would otherwise lose, and fills in when the other pools are out. Never use Codex, Claude Opus or Fable, or native subagent tools for worker jobs.`,
+    ...(strong && level === "high" ? [AUTO_SUPER_NOTE] : []),
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }
@@ -293,14 +332,22 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
 ): T | ModelSelection {
   const level = stampedLevel(selection);
   const fast = fastOption(selection);
+  const strong = superOption(selection);
   return selection && level
     ? {
         instanceId: selection.instanceId,
         model: isAdaptiveAutoSelection(selection)
           ? ADAPTIVE_MODEL_SLUG
           : `${AUTO_MODEL_SLUG}-${level}`,
-        // The pace rides along so the picker's Fast toggle shows what the thread runs at.
-        ...(fast === undefined ? {} : { options: [{ id: AUTO_FAST_OPTION_ID, value: fast }] }),
+        // The switches ride along so the picker shows what the thread runs at.
+        ...(fast === undefined && strong === undefined
+          ? {}
+          : {
+              options: [
+                ...(fast === undefined ? [] : [{ id: AUTO_FAST_OPTION_ID, value: fast }]),
+                ...(strong === undefined ? [] : [{ id: AUTO_SUPER_OPTION_ID, value: strong }]),
+              ],
+            }),
       }
     : selection;
 }
@@ -327,13 +374,13 @@ const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s
 // the tests", "fix the tests, auto high"). Mid-sentence it is a mention and changes nothing.
 const autoCommand = (words: string) =>
   new RegExp(
-    `(?:^|\\n)[ \\t]*auto[ -]${words}(?![\\p{L}-])|(?<![\\p{L}-])auto[ -]${words}[ \\t.!]*(?:\\n|$)`,
+    `(?:^|\\n)[ \\t]*auto[ -]${words}(?![\\p{L}-])|(?<![\\p{L}-])auto[ -]${words}[ \\t.!]*(?:\\r?\\n|$)`,
     "iu",
   );
 const LEVEL_WORD = "(?:low|medium|high|max)";
-const PACE_WORD = "(?:fast|normal)";
+const PACE_WORD = "(?:fast|super|normal)";
 const EXPLICIT_LEVEL = autoCommand(`(?:${PACE_WORD}[ -])?(${LEVEL_WORD})(?:[ -]${PACE_WORD})?`);
-/** "auto fast", "auto high fast" and "auto fast high" turn the fast pace on; "auto normal" turns it off. */
+/** "auto fast" and "auto super" (also next to a level) turn that switch on; "auto normal" turns both off. */
 const EXPLICIT_PACE = autoCommand(`(?:${LEVEL_WORD}[ -])?(${PACE_WORD})(?:[ -]${LEVEL_WORD})?`);
 const namedIn = (pattern: RegExp, text: string) =>
   pattern
@@ -349,8 +396,23 @@ function autoFast(
   current: ModelSelection | null | undefined,
 ): boolean {
   const named = task && namedIn(EXPLICIT_PACE, task.text);
-  if (named) return named === "fast";
+  if (named === "fast") return true;
+  if (named === "normal") return false;
   return fastOption(selection) ?? fastOption(current) ?? false;
+}
+
+/** Super follows the same order as the pace, and exists only at High. */
+function autoSuper(
+  level: AutoLevel,
+  task: AutoTask | undefined,
+  selection: ModelSelection,
+  current: ModelSelection | null | undefined,
+): boolean {
+  if (level !== "high") return false;
+  const named = task && namedIn(EXPLICIT_PACE, task.text);
+  if (named === "super") return true;
+  if (named === "normal") return false;
+  return superOption(selection) ?? superOption(current) ?? false;
 }
 
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
@@ -553,6 +615,7 @@ function toSelection(
   level: AutoLevel,
   adaptive: boolean,
   fast: boolean,
+  strong: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
@@ -564,6 +627,7 @@ function toSelection(
       { id: AUTO_OPTION_ID, value: level },
       ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
       ...(fast ? [{ id: AUTO_FAST_OPTION_ID, value: true }] : []),
+      ...(strong ? [{ id: AUTO_SUPER_OPTION_ID, value: true }] : []),
     ],
   };
 }
@@ -631,13 +695,81 @@ export function isAutoClaudeWorkerModel(model: string): boolean {
   return CLAUDE_WORKER_MODELS.includes(model);
 }
 
-/** A delegate target Auto keeps for orchestration: Codex, and Claude Opus or Fable on any provider. */
-export function isAutoOrchestratorOnlyTarget(driver: string | undefined, model: string): boolean {
+/** The strong workers a Super thread may use. Sonnet is one too: Super frees it from spare quota. */
+const SUPER_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6.2-sol", "gpt-6-luna"];
+const SUPER_OPUS_MODEL = "claude-opus-5-5";
+/** A strong worker runs only on an account with this much of every window still left. */
+const SUPER_MAX_USED_PERCENT = 70;
+
+export function isAutoStrongWorker(driver: string | undefined, model: string): boolean {
+  return (
+    (driver === "codex" && SUPER_CODEX_MODELS.includes(model)) ||
+    (driver === "claudeAgent" && (model === SUPER_OPUS_MODEL || model === CLAUDE_WORKER_MODELS[0]))
+  );
+}
+
+/**
+ * A delegate target Auto keeps for orchestration: Codex, and Claude Opus or Fable on any provider.
+ * Super opens the strong workers. Fable stays closed: workers would drain the allowance the
+ * orchestrator runs on.
+ */
+export function isAutoOrchestratorOnlyTarget(
+  driver: string | undefined,
+  model: string,
+  superMode = false,
+): boolean {
+  if (/fable/i.test(model)) return true;
+  if (superMode && isAutoStrongWorker(driver, model)) return false;
   return (
     driver === "codex" ||
-    /opus|fable/i.test(model) ||
+    /opus/i.test(model) ||
     (driver === "claudeAgent" && !isAutoClaudeWorkerModel(model))
   );
+}
+
+/**
+ * Whether an account can take a strong worker without starving the orchestrators: a plain login
+ * (never an "Auto…" instance, whose prompt a worker must not get) with room in every window, and
+ * for Opus also ahead of its weekly pace.
+ */
+export function superWorkerHasRoom(provider: ServerProvider, model: string, now: number): boolean {
+  if (!usable(provider, model, now) || isAutoAware(provider)) return false;
+  const peak = peakUsedPercent(provider, model, now);
+  if (peak !== undefined && peak > SUPER_MAX_USED_PERCENT) return false;
+  if (model !== SUPER_OPUS_MODEL) return true;
+  const pace = weeklyPace(provider, model, now);
+  return pace !== undefined && pace > NEUTRAL_WEEKLY_PACE;
+}
+
+/**
+ * The account a Super thread's strong worker runs on: one with room, an account without a Fable
+ * allowance first (the orchestrator runs on the one that has it), then the least used. Null when
+ * none qualifies, and the job goes to a normal worker.
+ */
+export function pickSuperWorker(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly driver: string;
+  readonly model: string;
+  readonly now: number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+}): AutoWorkerPick | null {
+  if (!isAutoStrongWorker(input.driver, input.model)) return null;
+  const pool = autoQuotaPool(input.driver, input.model);
+  const [best] = input.providers
+    .filter(
+      (provider) =>
+        provider.driver === input.driver &&
+        provider.models.some((model) => model.slug === input.model) &&
+        superWorkerHasRoom(provider, input.model, input.now) &&
+        !input.blocked(provider.instanceId, pool),
+    )
+    .map((provider) => ({
+      provider,
+      held: hasOwnAllowance(provider, FABLE_MODEL) ? 1 : 0,
+      used: peakUsedPercent(provider, input.model, input.now) ?? 0,
+    }))
+    .sort((a, b) => a.held - b.held || a.used - b.used);
+  return best ? { instanceId: best.provider.instanceId, model: input.model } : null;
 }
 
 function isWorkerModel(driver: string, slug: string, wantedModel: string | undefined): boolean {
@@ -845,6 +977,7 @@ export function resolveAutoModelSelection(
       : (previous ?? DEFAULT_LEVEL)
     : autoLevelOf(input.selection);
   const fast = autoFast(input.task, input.selection, input.current);
+  const strong = autoSuper(level, input.task, input.selection, input.current);
   const tiers = AUTO_TIERS[level];
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
@@ -917,7 +1050,7 @@ export function resolveAutoModelSelection(
       )
     ) {
       return {
-        selection: toSelection(provider, candidate, level, adaptive, fast),
+        selection: toSelection(provider, candidate, level, adaptive, fast, strong),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -930,7 +1063,7 @@ export function resolveAutoModelSelection(
       const best = bestIn(optionsIn(tier, allowOverCap));
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level, adaptive, fast),
+          selection: toSelection(best.provider, best.candidate, level, adaptive, fast, strong),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),

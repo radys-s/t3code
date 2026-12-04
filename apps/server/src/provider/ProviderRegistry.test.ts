@@ -635,9 +635,14 @@ it.layer(
           ].map((model) => ({
             ...model,
             isCustom: false,
-            // Every Auto row offers the fast pace as a toggle.
+            // Every Auto row offers the fast pace as a switch; Auto High also offers Super.
             capabilities: {
-              optionDescriptors: [{ id: "autoFast", label: "Fast", type: "boolean" }],
+              optionDescriptors: [
+                { id: "autoFast", label: "Fast", type: "boolean" as const },
+                ...(model.slug === "auto-high"
+                  ? [{ id: "autoSuper", label: "Super", type: "boolean" as const }]
+                  : []),
+              ],
             },
           })),
         ]);

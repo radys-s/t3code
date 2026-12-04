@@ -3329,7 +3329,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           instanceId: claudeInstanceId,
           driver: ProviderDriverKind.make("claudeAgent"),
         }),
-        models: ["claude-haiku-5-5", "claude-opus-5-5"].map((slug) => ({
+        models: ["claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"].map((slug) => ({
           slug,
           name: slug,
           isCustom: false,
@@ -3349,9 +3349,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         },
       });
       const delegateFrom = (
-        modelSelection: typeof autoSelection | undefined,
+        modelSelection: Parameters<typeof parentProjection>[1],
         target: OrchestratorMcpTarget & { readonly model: string },
         claudeWeeklyUsed = 10,
+        subagents: ReadonlyArray<unknown> = [],
       ) =>
         Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -3375,8 +3376,8 @@ describe("OrchestratorMcpService provider resolution", () => {
                     getThreadRecords: () =>
                       Effect.succeed(
                         modelSelection === undefined
-                          ? parentProjection([])
-                          : parentProjection([], modelSelection),
+                          ? parentProjection(subagents)
+                          : parentProjection(subagents, modelSelection),
                       ),
                     isProviderInstanceEnabledForProject: () => Effect.succeed(true),
                     dispatch: (command: unknown) => {
@@ -3448,6 +3449,39 @@ describe("OrchestratorMcpService provider resolution", () => {
         failureText(yield* delegateFrom(autoSelection, { ...peer, model: "claude-haiku-5-5" })),
         "pass both target.driverKind and target.model",
       );
+
+      // Super opens the strong workers: at High only, never Fable, on an account with quota to spare.
+      const stamped = (level: string, strong: boolean) => ({
+        ...autoSelection,
+        options: [
+          { id: "auto", value: level },
+          ...(strong ? [{ id: "autoSuper", value: true }] : []),
+        ],
+      });
+      const sent = () => dispatched.map((command) => command.modelSelection?.model);
+      const before = dispatched.length;
+      assert.include(failureText(yield* delegateFrom(stamped("high", false), opus)), refusal);
+      assert.include(failureText(yield* delegateFrom(stamped("medium", true), opus)), refusal);
+      assert.include(
+        failureText(
+          yield* delegateFrom(stamped("high", true), {
+            providerInstanceId: claudeInstanceId,
+            model: "claude-fable-5-2",
+          }),
+        ),
+        refusal,
+      );
+      yield* delegateFrom(stamped("high", true), opus);
+      assert.deepEqual(sent().slice(before), ["claude-opus-5-5"]);
+      // Behind its weekly pace the account has no Opus to spare, and no normal worker has room.
+      assert.include(
+        failureText(yield* delegateFrom(stamped("high", true), opus, 70)),
+        "Every Auto worker is out",
+      );
+      // Two strong workers already run: the third job takes a normal worker instead of failing.
+      const strongTask = { driver: "claudeAgent", model: "claude-opus-5-5", status: "running" };
+      yield* delegateFrom(stamped("high", true), opus, 10, [strongTask, strongTask]);
+      assert.deepEqual(sent().slice(before), ["claude-opus-5-5", "claude-haiku-5-5"]);
     }),
   );
 

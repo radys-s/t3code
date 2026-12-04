@@ -26,7 +26,7 @@ import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPick
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { AUTO_LEVEL_MODELS, asksForAutoFast, isAutoModelSlug } from "@t3tools/shared/autoModel";
+import { AUTO_LEVEL_MODELS, autoSwitchNames, isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { describeAutoRoute } from "./autoRoute";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -195,9 +195,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const autoLevelName =
     AUTO_LEVEL_MODELS.find((model) => model.slug === props.model)?.name ??
     (selectedModel ? getDisplayModelName(selectedModel) : "Auto");
-  const autoName = asksForAutoFast(props.modelSelectionOptions)
-    ? `${autoLevelName} Fast`
-    : autoLevelName;
+  const autoName = [autoLevelName, ...autoSwitchNames(props.modelSelectionOptions)].join(" ");
   const triggerTitle = isAuto
     ? autoName
     : selectedModel

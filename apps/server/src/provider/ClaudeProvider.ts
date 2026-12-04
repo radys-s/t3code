@@ -17,7 +17,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { AUTO_LEVEL_MODELS, AUTO_MODEL_OPTION_DESCRIPTORS } from "@t3tools/shared/autoModel";
+import { AUTO_LEVEL_MODELS, autoModelOptionDescriptors } from "@t3tools/shared/autoModel";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as LaunchedChild from "../process/launchedChild.ts";
@@ -84,7 +84,9 @@ const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabili
 const AUTO_MODELS: ReadonlyArray<ServerProviderModel> = AUTO_LEVEL_MODELS.map((model) => ({
   ...model,
   isCustom: false,
-  capabilities: createModelCapabilities({ optionDescriptors: AUTO_MODEL_OPTION_DESCRIPTORS }),
+  capabilities: createModelCapabilities({
+    optionDescriptors: autoModelOptionDescriptors(model.slug),
+  }),
 }));
 
 function claudeProviderModels(

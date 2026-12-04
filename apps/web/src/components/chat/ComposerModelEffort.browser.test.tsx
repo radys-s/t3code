@@ -4,7 +4,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { AUTO_MODEL_OPTION_DESCRIPTORS } from "@t3tools/shared/autoModel";
+import { autoModelOptionDescriptors } from "@t3tools/shared/autoModel";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
@@ -164,7 +164,7 @@ it("offers the fast pace as a switch on an Auto row and sends it both ways", asy
                 name: "Auto High",
                 isCustom: false,
                 capabilities: createModelCapabilities({
-                  optionDescriptors: AUTO_MODEL_OPTION_DESCRIPTORS,
+                  optionDescriptors: autoModelOptionDescriptors("auto-high"),
                 }),
               },
             ],
@@ -180,6 +180,8 @@ it("offers the fast pace as a switch on an Auto row and sends it both ways", asy
     );
   }
   await using screen = await render(<AutoColumn />, { router: false });
+  // Auto High also offers Super: strong models as workers.
+  await expect.element(screen.getByRole("switch", { name: "Super" })).toBeInTheDocument();
   const fast = screen.getByRole("switch", { name: "Fast" });
   await expect.element(fast).toHaveAttribute("aria-checked", "false");
 
@@ -188,5 +190,9 @@ it("offers the fast pace as a switch on an Auto row and sends it both ways", asy
   await userEvent.click(screen.getByText("Fast"));
   await expect.element(fast).toHaveAttribute("aria-checked", "false");
   // Off is sent as false, so it also ends a pace the thread got from "auto fast" in a message.
-  expect(sent).toEqual([[{ id: "autoFast", value: true }], [{ id: "autoFast", value: false }]]);
+  const fastSent = sent.map((options) => options?.find((option) => option.id === "autoFast"));
+  expect(fastSent).toEqual([
+    { id: "autoFast", value: true },
+    { id: "autoFast", value: false },
+  ]);
 });
