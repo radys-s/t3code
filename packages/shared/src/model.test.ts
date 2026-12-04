@@ -174,6 +174,38 @@ describe("descriptor helpers", () => {
     ).toBe(true);
   });
 
+  it("keeps an Auto switch the thread does not run with yet", () => {
+    const claude = ProviderInstanceId.make("claudeAutoW");
+    const routed = (...switches: ReadonlyArray<string>) =>
+      createModelSelection(claude, "claude-fable-5-2", [
+        { id: "effort", value: "high" },
+        { id: "auto", value: "high" },
+        ...switches.map((id) => ({ id, value: true })),
+      ]);
+    const pick = (options: ReadonlyArray<{ id: string; value: boolean }>) =>
+      createModelSelection(claude, "auto-high", options);
+
+    // Turning a switch on or off is a change the thread has not applied.
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed())).toBe(
+      false,
+    );
+    expect(draftModelPickMatchesThread(pick([{ id: "autoFast", value: true }]), routed())).toBe(
+      false,
+    );
+    expect(
+      draftModelPickMatchesThread(pick([{ id: "autoFast", value: false }]), routed("autoFast")),
+    ).toBe(false);
+    // Once the thread runs with it, the pick is applied; off is the same as unset.
+    expect(
+      draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed("autoSuper")),
+    ).toBe(true);
+    expect(draftModelPickMatchesThread(pick([{ id: "autoFast", value: false }]), routed())).toBe(
+      true,
+    );
+    // A pick that names no switch leaves the thread's switches alone.
+    expect(draftModelPickMatchesThread(pick([]), routed("autoFast", "autoSuper"))).toBe(true);
+  });
+
   it("keeps the options when the current model is picked again", () => {
     const codex = ProviderInstanceId.make("codex");
     const current = createModelSelection(codex, "gpt-5.4", [

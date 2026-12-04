@@ -269,6 +269,17 @@ function superOption(selection: ModelSelection | null | undefined): boolean | un
   return typeof value === "boolean" ? value : undefined;
 }
 
+/**
+ * Whether a thread already runs with every switch an Auto pick names. A switch the pick leaves
+ * out keeps the thread's value, and off is the same as unset.
+ */
+export function autoSwitchesApplied(pick: ModelSelection, thread: ModelSelection): boolean {
+  return [fastOption, superOption].every((read) => {
+    const wanted = read(pick);
+    return wanted === undefined || wanted === (read(thread) === true);
+  });
+}
+
 /** Whether a routed Auto thread may use strong workers. Only Auto High can. */
 export function isSuperAutoSelection(selection: ModelSelection | null | undefined): boolean {
   return stampedLevel(selection) === "high" && superOption(selection) === true;
