@@ -355,8 +355,10 @@ export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = f
             "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
           high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
         }[level],
-    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers, antigravity for private-code workers, or claudeAgent with claude-sonnet-5-5 or claude-haiku-5-5 for private work that needs a stronger model. Auto picks an eligible model and account; Claude works only on weekly quota an account would otherwise lose, and fills in when the other pools are out. Never use Codex, Claude Opus or Fable, or native subagent tools for worker jobs.`,
-    ...(strong && level === "high" ? [AUTO_SUPER_NOTE] : []),
+    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers or antigravity for private-code workers; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
+    strong && level === "high"
+      ? AUTO_SUPER_NOTE
+      : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
   ].join(" ");
 }
@@ -739,9 +741,9 @@ export function isAutoStrongWorker(driver: string | undefined, model: string): b
 }
 
 /**
- * A delegate target Auto keeps for orchestration: Codex, and Claude Opus or Fable on any provider.
- * Super opens the strong workers. Fable stays closed: workers would drain the allowance the
- * orchestrator runs on.
+ * A delegate target Auto keeps for orchestration: Codex, every Claude login, and Opus or Fable on
+ * any provider. Super opens the strong workers and Claude's light models. Fable stays closed:
+ * workers would drain the allowance the orchestrator runs on.
  */
 export function isAutoOrchestratorOnlyTarget(
   driver: string | undefined,
@@ -749,12 +751,14 @@ export function isAutoOrchestratorOnlyTarget(
   superMode = false,
 ): boolean {
   if (/fable/i.test(model)) return true;
-  if (superMode && isAutoStrongWorker(driver, model)) return false;
-  return (
-    driver === "codex" ||
-    /opus/i.test(model) ||
-    (driver === "claudeAgent" && !isAutoClaudeWorkerModel(model))
-  );
+  if (
+    superMode &&
+    (isAutoStrongWorker(driver, model) ||
+      (driver === "claudeAgent" && isAutoClaudeWorkerModel(model)))
+  ) {
+    return false;
+  }
+  return driver === "codex" || driver === "claudeAgent" || /opus/i.test(model);
 }
 
 /**

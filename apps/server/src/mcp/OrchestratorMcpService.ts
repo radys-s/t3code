@@ -1784,11 +1784,11 @@ const make = Effect.gen(function* () {
   /**
    * The worker an Auto thread's delegated task runs on: a named worker out of budget or benched
    * moves to the one with the most budget left, and no target picks the private-code worker.
-   * When that pool is empty, Claude Sonnet takes the job on weekly quota an account would
-   * otherwise lose. Codex, Opus and Fable targets pass through so the refusal below names the fix.
+   * Claude works only for a Super thread, also as the stand-in when a free pool is empty. Codex,
+   * Opus and Fable targets pass through so the refusal below names the fix.
    */
   const AUTO_ORCHESTRATOR_REFUSAL =
-    "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators. Delegate to a worker: opencode free models for public code; antigravity gemini-4-hydrogen, or claudeAgent claude-sonnet-5-5 or claude-haiku-5-5, for private code. If none can do it, do the piece yourself.";
+    "Auto threads keep Codex and Claude models as orchestrators. Delegate to a worker: opencode free models for public code, antigravity gemini-4-hydrogen for private code. Claude Sonnet, Haiku and Opus and Codex GPT work only with the Super switch on, at Auto High; Fable never does. If no worker can do it, do the piece yourself.";
 
   /**
    * A Super thread's strong worker: the account with quota to spare, or nothing when none has
@@ -1844,8 +1844,9 @@ const make = Effect.gen(function* () {
     parent: Pick<OrchestrationV2ThreadProjection, "thread">,
   ) {
     const projectId = parent.thread.projectId;
+    const superParent = isSuperAutoSelection(parent.thread.modelSelection);
     const strong =
-      requested !== undefined && isSuperAutoSelection(parent.thread.modelSelection)
+      requested !== undefined && superParent
         ? yield* superWorkerTarget(requested, providers, parent)
         : undefined;
     if (strong) return strong;
@@ -1877,6 +1878,9 @@ const make = Effect.gen(function* () {
       target?.driverKind ??
       (target?.model === undefined ? "antigravity" : "claudeAgent");
     if (!AUTO_WORKER_DRIVERS.has(driver)) return target;
+    if (driver === "claudeAgent" && !superParent) {
+      return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
+    }
     if (
       driver === "claudeAgent" &&
       target?.model !== undefined &&
@@ -1929,7 +1933,7 @@ const make = Effect.gen(function* () {
     };
     const pick =
       pickFrom(healthy, driver, wanted) ??
-      (driver === "claudeAgent" ? null : pickFrom(healthy, "claudeAgent", {})) ??
+      (driver === "claudeAgent" || !superParent ? null : pickFrom(healthy, "claudeAgent", {})) ??
       pickFrom(retained, driver, wanted);
     if (pick === null) {
       return yield* failure(

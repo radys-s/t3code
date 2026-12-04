@@ -3312,7 +3312,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("an Auto thread gives Claude worker tasks only as Sonnet or Haiku on spare quota", () =>
+  it.effect("an Auto thread gives Claude worker tasks only with Super on", () =>
     Effect.gen(function* () {
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -3404,7 +3404,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             ),
           ),
         );
-      const refusal = "Auto threads keep Codex, Claude Opus and Claude Fable as orchestrators";
+      const refusal = "Auto threads keep Codex and Claude models as orchestrators";
       const failureText = (exit: Exit.Exit<unknown, unknown>) =>
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
       const opus = { providerInstanceId: claudeInstanceId, model: "claude-opus-5-5" };
@@ -3421,21 +3421,22 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
         refusal,
       );
-      // 70% used with half the week left is behind pace: no quota to spare.
+      // Without Super no Claude model works, however it is named and however much quota is spare.
+      assert.include(failureText(yield* delegateFrom(autoSelection, haiku)), refusal);
       assert.include(
-        failureText(yield* delegateFrom(autoSelection, haiku, 70)),
+        failureText(yield* delegateFrom(autoSelection, { model: "claude-haiku-5-5" })),
+        refusal,
+      );
+      // A free pool that is out does not spill onto a Claude login either.
+      const hydrogen = {
+        driverKind: ProviderDriverKind.make("antigravity"),
+        model: "gemini-4-hydrogen",
+      };
+      assert.include(
+        failureText(yield* delegateFrom(autoSelection, hydrogen)),
         "Every Auto worker is out",
       );
-      // A bare model must not inherit the parent's login around the spare-quota check.
-      assert.include(
-        failureText(yield* delegateFrom(autoSelection, { model: "claude-haiku-5-5" }, 70)),
-        "Every Auto worker is out",
-      );
-      yield* delegateFrom(autoSelection, haiku);
-      assert.deepEqual(
-        dispatched.map((command) => command.modelSelection?.model),
-        ["claude-haiku-5-5"],
-      );
+      assert.deepEqual(dispatched, []);
       assert.notInclude(failureText(yield* delegateFrom(undefined, opus)), refusal);
 
       // A linked machine owns its provider list, so the rules judge the named driver and model.
@@ -3459,6 +3460,22 @@ describe("OrchestratorMcpService provider resolution", () => {
         ],
       });
       const sent = () => dispatched.map((command) => command.modelSelection?.model);
+      const beforeLight = dispatched.length;
+      assert.include(failureText(yield* delegateFrom(stamped("high", false), haiku)), refusal);
+      assert.include(failureText(yield* delegateFrom(stamped("medium", true), haiku)), refusal);
+      // 70% used with half the week left is behind pace: no quota to spare.
+      assert.include(
+        failureText(yield* delegateFrom(stamped("high", true), haiku, 70)),
+        "Every Auto worker is out",
+      );
+      // A bare model must not inherit the parent's login around the spare-quota check.
+      assert.include(
+        failureText(yield* delegateFrom(stamped("high", true), { model: "claude-haiku-5-5" }, 70)),
+        "Every Auto worker is out",
+      );
+      yield* delegateFrom(stamped("high", true), haiku);
+      yield* delegateFrom(stamped("high", true), hydrogen);
+      assert.deepEqual(sent().slice(beforeLight), ["claude-haiku-5-5", "claude-haiku-5-5"]);
       const before = dispatched.length;
       assert.include(failureText(yield* delegateFrom(stamped("high", false), opus)), refusal);
       assert.include(failureText(yield* delegateFrom(stamped("medium", true), opus)), refusal);

@@ -1612,6 +1612,9 @@ describe("Auto switches", () => {
       true,
     );
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-astra", true)).toBe(true);
+    for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5"]) {
+      expect(isAutoOrchestratorOnlyTarget("claudeAgent", model, true)).toBe(false);
+    }
 
     const login = (id: string, fiveHourUsed: number, weeklyUsed: number, name = id) => ({
       ...withWeekly(claude(id, fiveHourUsed), weeklyUsed, inHours(84)),
@@ -1733,12 +1736,16 @@ describe("Auto switches", () => {
     expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
   });
 
-  it("keeps Codex and every Opus or Fable for orchestration, on any provider", () => {
+  it("keeps Codex, every Claude login and every Opus or Fable for orchestration", () => {
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-luna")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget(undefined, "claude-fable-5-2")).toBe(true);
-    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(false);
+    // Claude workers ran on Claude W without Super (2026-12-04): Super is the only way in.
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-haiku-5-5")).toBe(true);
+    expect(autoOrchestratorNote("high")).not.toMatch(/sonnet|haiku/i);
+    expect(autoOrchestratorNote("high", false, true)).toContain("claude-sonnet-5-5");
     expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/big-pickle")).toBe(false);
   });
