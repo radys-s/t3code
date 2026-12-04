@@ -9075,7 +9075,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "tells an Auto-routed turn its level and reopens the process when the level changes",
+    "keeps Auto's level and switches out of the frozen system prompt and the process open",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
@@ -9117,28 +9117,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ...opus,
           options: [{ id: "effort", value: "medium" }],
         });
-        assert.notInclude(appendText(), "Auto level:");
-
-        const medium = yield* runTurn(2, routed("medium", "medium"));
-        assert.notStrictEqual(medium, handPicked);
-        assert.isTrue(appendText().endsWith("\n\nAuto level: medium"));
-
-        // Only the effort differs between these levels, which would otherwise change live.
-        const high = yield* runTurn(3, routed("high", "xhigh"));
-        assert.notStrictEqual(high, medium);
-        assert.isTrue(appendText().endsWith("\n\nAuto level: high"));
-        assert.deepEqual(harness.liveSelectionChanges, []);
-
-        assert.strictEqual(yield* runTurn(4, routed("high", "xhigh")), high);
-
-        // The swarm is a prompt line too, so it also needs a new process.
-        const swarm = yield* runTurn(5, {
+        // Claude Code reuses a resumed session's snapshot of the system prompt, so the Auto lines
+        // ride on each turn and a level or switch change has nothing to reopen for.
+        assert.strictEqual(yield* runTurn(2, routed("medium", "medium")), handPicked);
+        assert.strictEqual(yield* runTurn(3, routed("high", "xhigh")), handPicked);
+        const swarm = {
           ...opus,
           options: [...routed("high", "xhigh").options, { id: "autoSwarm", value: true }],
+        } satisfies ModelSelection;
+        assert.strictEqual(yield* runTurn(4, swarm), handPicked);
+        assert.notInclude(appendText(), "Auto level:");
+        assert.notInclude(appendText(), "Auto workers:");
+        assert.lengthOf(harness.liveSelectionChanges, 1);
+        assert.include(harness.liveSelectionChanges[0] as Record<string, unknown>, {
+          effortLevel: "xhigh",
         });
-        assert.notStrictEqual(swarm, high);
-        assert.include(appendText(), "\n\nAuto level: high\n\nAuto workers: swarm.");
-        assert.include(appendText(), "Run up to 10 workers at once.");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

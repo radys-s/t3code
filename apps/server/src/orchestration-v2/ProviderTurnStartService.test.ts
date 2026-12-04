@@ -2819,6 +2819,7 @@ effectIt.effect.each([
     driver: "claudeAgent",
     plan: true,
     note: false,
+    state: true,
     mismatch: true,
   },
   {
@@ -2827,6 +2828,7 @@ effectIt.effect.each([
     driver: "claudeAgent",
     plan: false,
     note: false,
+    state: true,
     mismatch: true,
   },
   {
@@ -2923,6 +2925,7 @@ effectIt.effect.each([
     swarm: true,
     plan: false,
     note: false,
+    state: true,
     mismatch: true,
   },
 ] as const)("sends Auto guidance only on task turns: $text, $autoLevel, $driver", (row) =>
@@ -2942,7 +2945,10 @@ effectIt.effect.each([
     yield* harness.start;
     const turn = harness.startTurn.mock.calls[0]?.[0];
     const sent = turn?.message.text ?? "";
-    expect(sent.includes("Auto workers: swarm.")).toBe(note && "swarm" in row);
+    const state = "state" in row;
+    expect(sent.includes("Auto workers: swarm.")).toBe((note || state) && "swarm" in row);
+    expect(sent.includes(`Auto level: ${autoLevel}.\n\nAuto workers: `)).toBe(state);
+    expect(sent.includes("Auto workers: normal.")).toBe(state && !("swarm" in row));
     expect(sent.includes("Auto High: Before implementation")).toBe(plan);
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
     expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);
@@ -2954,7 +2960,7 @@ effectIt.effect.each([
     ).toBe(mismatch);
     expect(sent.includes("Auto Adaptive routed this message to")).toBe("reroute" in row);
     expect(sent.endsWith(text)).toBe(true);
-    if (!plan && !note && !mismatch) expect(sent).toBe(text);
+    if (!plan && !note && !state && !mismatch) expect(sent).toBe(text);
   }),
 );
 

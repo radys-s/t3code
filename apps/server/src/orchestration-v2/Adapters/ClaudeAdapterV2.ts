@@ -2441,7 +2441,7 @@ type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
 /**
  * Thinking requires a new process. Clearing effort also requires one to reload user settings
- * instead of model defaults. The Auto level and pace are in the system prompt, which only a new process reads.
+ * instead of model defaults.
  */
 function canApplyClaudeSelectionLive(
   live: CompiledClaudeModelSelection,
@@ -2450,9 +2450,7 @@ function canApplyClaudeSelectionLive(
   return (
     live.settings.alwaysThinkingEnabled === next.settings.alwaysThinkingEnabled &&
     (next.effort !== undefined || live.effort === undefined) &&
-    live.pinnedAlias === next.pinnedAlias &&
-    live.autoLevel === next.autoLevel &&
-    live.autoPace === next.autoPace
+    live.pinnedAlias === next.pinnedAlias
   );
 }
 
@@ -2802,10 +2800,6 @@ export function makeClaudeQueryOptions(input: {
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
-        ...(compiledSelection.autoLevel === undefined
-          ? []
-          : [`Auto level: ${compiledSelection.autoLevel}`]),
-        ...(compiledSelection.autoPace === undefined ? [] : [compiledSelection.autoPace]),
       ].join("\n\n"),
     },
     ...(deviceInstructions || input.onStop !== undefined

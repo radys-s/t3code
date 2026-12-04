@@ -522,3 +522,38 @@ effort, and caps of 2 / 5 / 10 workers (low / medium / high).
 **Not enforced.** The worker cap is a prompt rule; the server does not count workers.
 **Not measured.** Whether ten free workers finish a real task faster or better than three.
 The free daily budgets (OpenCode 100 per model, OpenRouter 50 shared) bound it.
+
+## 2026-12-04 — Claude's Auto lines move to each turn; free workers bench per model
+
+**What and why.** Tomáš asked why a Swarm thread never used workers and why the Max seat
+(Claude W) was nearly spent.
+
+- Claude Code 2.1.336 writes a `prompt_snapshot` of the system prompt into the session
+  transcript at session start and at each compaction, and a resumed process reuses it.
+  T3 put `Auto level:` and the Swarm and Super lines at the end of Claude's system prompt and
+  reopened the process to change them, so a resumed session kept the old lines. This thread
+  ran on the 12-03 snapshot (`Auto level: medium`, no Swarm line) after Swarm was switched
+  on, and later on the compaction snapshot (medium with Swarm) while it was Auto High without
+  Swarm. Claude now gets the level and the switches on every task turn (`autoStateNote`),
+  worded to replace older lines; the system prompt no longer carries them, and a level or
+  switch change no longer reopens the process.
+- W's drain: this thread itself ran 12 Fable turns at Auto High on W (runs 124 to 135), after
+  15 Sonnet worker turns there in the morning. Claude workers now stop at half of a login's
+  session (`ec4c69b9aa`) and run only for Super threads (`134fbcde15`).
+- Free workers failed without being benched. OpenCode 2.4.4 reports a spent free allowance as
+  `provider.free-limit`, which was not classed as a usage limit (`174244d82d`). On OpenRouter,
+  9 of 11 free models refused every request while account-wide ZDR was on; Tomáš turned it
+  off and 7 of 11 now answer. A model its provider cannot serve is benched alone for six
+  hours, and one model's upstream rate limit benches only that model (`1717232642`). The
+  OpenRouter budget is 80 turns a day after the 10-credit top-up (`624c1faf69`).
+
+**Proof.** The turn-start test's three Claude rows fail on the old code and pass; the
+adapter test asserts no Auto line in the system prompt and the same process across a level
+and a Swarm change; 534 adapter, 132 turn-start and 90 router tests pass.
+
+**Not verified.** None of this runs until the desktop build is replaced, and no real Swarm
+task has run on it yet. Sessions snapshotted before this change keep their stale lines until
+their next compaction; the per-turn note says it replaces them.
+
+**Next.** Rebuild, restart when idle, and run one real Swarm task to see workers land on
+OpenRouter free models.

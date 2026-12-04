@@ -3,6 +3,7 @@ import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   autoOrchestratorNote,
+  autoStateNote,
   isSwarmAutoSelection,
   isSuperAutoSelection,
   isAdaptiveAutoSelection,
@@ -2499,13 +2500,16 @@ export const layer: Layer.Layer<
         providerMessage.scheduledTaskId === undefined &&
         run.outputSchema === undefined;
       const planning = [
-        // Claude gets the level and the Auto prompt in its system prompt; other drivers only here.
-        autoLevel !== undefined && taskTurn && session.driver !== "claudeAgent"
-          ? autoOrchestratorNote(
-              autoLevel,
-              isSwarmAutoSelection(run.modelSelection),
-              isSuperAutoSelection(run.modelSelection),
-            )
+        // Claude loads the Auto prompt at launch, but its frozen system prompt cannot follow
+        // level or switch changes, so those ride here; other drivers get the whole brief here.
+        autoLevel !== undefined && taskTurn
+          ? session.driver === "claudeAgent"
+            ? (autoStateNote(run.modelSelection) ?? "")
+            : autoOrchestratorNote(
+                autoLevel,
+                isSwarmAutoSelection(run.modelSelection),
+                isSuperAutoSelection(run.modelSelection),
+              )
           : "",
         // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
         autoLevel === "high" &&

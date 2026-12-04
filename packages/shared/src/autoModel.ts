@@ -323,7 +323,7 @@ function autoWorkerLimit(level: AutoLevel, swarm = false): number {
   return (swarm ? { low: 2, medium: 5, high: 10 } : { low: 1, medium: 2, high: 3 })[level];
 }
 
-/** What a swarm changes for the orchestrator, for Claude's system prompt and the note. */
+/** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
   return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models: OpenCode free and OpenRouter free models for public code, Hydrogen for private code. Run up to ${autoWorkerLimit(level, true)} workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.`;
 }
@@ -333,15 +333,22 @@ export const AUTO_SUPER_WORKER_LIMIT = 2;
 
 const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-sol or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
-/** What a routed thread's switches change for the orchestrator, or undefined when none is on. */
-export function autoSwitchNote(selection: ModelSelection | null | undefined): string | undefined {
+/**
+ * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system
+ * prompt at session start and at each compaction, so what can change mid-thread rides on the turn.
+ */
+export function autoStateNote(selection: ModelSelection | null | undefined): string | undefined {
   const level = stampedLevel(selection);
   if (level === undefined) return undefined;
-  const notes = [
+  const switches = [
     ...(isSwarmAutoSelection(selection) ? [autoSwarmNote(level)] : []),
     ...(isSuperAutoSelection(selection) ? [AUTO_SUPER_NOTE] : []),
   ];
-  return notes.length > 0 ? notes.join("\n\n") : undefined;
+  return [
+    `Auto level: ${level}.`,
+    ...(switches.length > 0 ? switches : ["Auto workers: normal. Swarm and Super are off."]),
+    "These Auto lines replace any earlier ones, including those in your system prompt.",
+  ].join("\n\n");
 }
 
 /**

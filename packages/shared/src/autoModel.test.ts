@@ -10,7 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isAutoOrchestratorOnlyTarget,
   autoModelOptionDescriptors,
-  autoSwitchNote,
+  autoStateNote,
   autoPickOptions,
   isSuperAutoSelection,
   pickSuperWorker,
@@ -1598,9 +1598,18 @@ describe("Auto switches", () => {
 
     const both = route("high", "auto swarm", strong);
     expect([isSwarmAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
-    expect(autoSwitchNote(both)).toContain("Auto workers: swarm.");
-    expect(autoSwitchNote(both)).toContain("Auto workers: super.");
-    expect(autoSwitchNote(route("high", "fix it"))).toBeUndefined();
+    expect(autoStateNote(both)).toContain("Auto workers: swarm.");
+    expect(autoStateNote(both)).toContain("Auto workers: super.");
+    expect(autoStateNote(route("high", "fix it"))).toBe(
+      "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
+        "These Auto lines replace any earlier ones, including those in your system prompt.",
+    );
+    expect(
+      autoStateNote({
+        instanceId: ProviderInstanceId.make("claudeAuto"),
+        model: "claude-opus-5-5",
+      }),
+    ).toBeUndefined();
     expect(autoOrchestratorNote("high", false, true)).toContain("Auto workers: super.");
     expect(autoOrchestratorNote("medium", false, true)).not.toContain("Auto workers: super.");
 
