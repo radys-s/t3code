@@ -1285,6 +1285,15 @@ describe("pickAutoWorker", () => {
       });
     });
 
+    it("leaves the second half of a login's session to the orchestrator on it", () => {
+      // W's Sonnet workers once spent its session to 91% while its Fable orchestrator ran there.
+      const busyW = withWeekly(claude("claudeAgent_claudew", 60, false), 2, inHours(124));
+      expect(pick([plainA, plainB, busyW])).toEqual({
+        instanceId: "claudeAgent_2",
+        model: "claude-sonnet-5-5",
+      });
+    });
+
     it("spends no quota that is behind an even pace, unknown, or on an Auto login", () => {
       const behind = withWeekly(claude("claudeAgent_2", 0, false), 80, inHours(100));
       const unknown = claude("claudeAgent", 0, false);

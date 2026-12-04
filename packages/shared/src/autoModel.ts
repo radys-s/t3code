@@ -29,6 +29,7 @@ const DEFAULT_LEVEL: AutoLevel = "medium";
 /** At this peak usage an account counts as nearly out: a sticky model gives way and routing
  * moves to an account with room. */
 const STICKY_MAX_USED_PERCENT = 90;
+const CLAUDE_WORKER_MAX_SESSION_PERCENT = 50;
 
 interface AutoCandidate {
   readonly driver: string;
@@ -808,9 +809,9 @@ function isWorkerModel(driver: string, slug: string, wantedModel: string | undef
 }
 
 /**
- * The share of its budget a worker pool has left today. Claude has no daily budget: it works
- * only on weekly quota it would otherwise lose, so its room is how far it runs ahead of an
- * even pace (0 at or behind pace), on a plain login so the worker never gets the Auto prompt.
+ * The share of its budget a worker pool has left today. A Claude login has room only while it runs
+ * ahead of an even weekly pace, is not an Auto login, and has used under half of the session its
+ * orchestrator shares.
  */
 function workerRoom(
   provider: ServerProvider,
@@ -820,7 +821,13 @@ function workerRoom(
 ): number {
   if (provider.driver === "claudeAgent") {
     const pace = weeklyPace(provider, model, now);
-    if (isAutoAware(provider) || pace === undefined || roomRank(provider, model, now) !== 0) {
+    const session = sessionUsedPercent(provider, model, now) ?? 0;
+    if (
+      isAutoAware(provider) ||
+      pace === undefined ||
+      roomRank(provider, model, now) !== 0 ||
+      session >= CLAUDE_WORKER_MAX_SESSION_PERCENT
+    ) {
       return 0;
     }
     return pace / NEUTRAL_WEEKLY_PACE - 1;
