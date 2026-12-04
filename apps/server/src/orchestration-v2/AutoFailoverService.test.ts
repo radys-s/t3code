@@ -349,6 +349,7 @@ describe("autoWorkerBench", () => {
     const model = "openrouter/google/gemma-4-31b-it:free";
     const upstream = worker({ lastError: "Provider returned error" });
     expect(bench(upstream, provider("opencode"), model)?.pool).toBe(model);
+    expect(bench(upstream, provider("opencode", ["five_hour"]), model)?.pool).toBe(model);
     const account = worker({ lastError: "Rate limit exceeded: free-models-per-day" });
     expect(bench(account, provider("opencode"), model)?.pool).toBe("openrouter");
   });

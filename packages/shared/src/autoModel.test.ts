@@ -1559,6 +1559,16 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "free", model: second });
   });
 
+  it("benches one OpenRouter free model for its upstream's limit and the pool for the account's", () => {
+    const model = "openrouter/example/model:free";
+    const provider = opencodeProvider("free", [model]);
+    expect(autoBenchPool(provider, model, now, undefined, "Provider returned error")).toBe(model);
+    expect(
+      autoBenchPool(provider, model, now, undefined, "Rate limit exceeded: free-models-per-day"),
+    ).toBe("openrouter");
+    expect(autoBenchPool(provider, "opencode/big-pickle", now)).toBe("opencode/big-pickle");
+  });
+
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();

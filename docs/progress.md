@@ -557,3 +557,21 @@ their next compaction; the per-turn note says it replaces them.
 
 **Next.** Rebuild, restart when idle, and run one real Swarm task to see workers land on
 OpenRouter free models.
+
+## 2026-12-04 — Review of the day's routing changes, run on OpenRouter free workers
+
+- Ten commits since `979fdc9ec7` (603 lines added, 127 removed) were reviewed by three free
+  workers on OpenRouter models, one area each: Nemotron 3 Ultra (router), Flint 1.1 (worker
+  gate and benching), Ernie 5.5 Flash (Claude's Auto lines and the picker). All three ran
+  through `delegate_task` on the funded account and finished; these were the first worker
+  turns on OpenRouter since the top-up.
+- Two findings were real and are fixed: an OpenRouter free model limited by its own upstream
+  still benched the whole OpenRouter pool when the provider showed a spent window, and when a
+  hand-picked thread on such a model failed over. Both paths now use the per-model rule.
+- Dismissed: a Claude login at 90% of a window gets no worker jobs (older and deliberate, the
+  brief did not list it); the `Free usage limit reached` text match is strict on purpose and
+  the typed `provider.free-limit` error covers OpenCode 2.4.4.
+- One reviewer corrected the brief: scheduled turns do get the Auto note; only resumes and
+  slash commands skip it.
+- Each OpenCode session on OpenRouter costs about $0.00005 for its title, also on a free
+  model: $0.0006 for the first 13 sessions.

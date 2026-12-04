@@ -178,7 +178,13 @@ export function autoWorkerBench(input: {
     // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
     pool:
       shell.lastErrorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
-        ? autoBenchPool(provider, model, nowMs, Number.isFinite(resetMs) ? resetMs : undefined)
+        ? autoBenchPool(
+            provider,
+            model,
+            nowMs,
+            Number.isFinite(resetMs) ? resetMs : undefined,
+            error,
+          )
         : autoWorkerBenchPool(provider.driver, model, error),
   };
 }
@@ -247,6 +253,7 @@ export const make = Effect.gen(function* () {
               failedModel,
               nowMs,
               Number.isFinite(resetMs) ? resetMs : undefined,
+              shell.lastError ?? "",
             )
           : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);

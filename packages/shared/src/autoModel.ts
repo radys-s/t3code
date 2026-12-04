@@ -138,8 +138,9 @@ export function autoBenchPool(
   model: string,
   now: number,
   limitResetsAt?: number,
+  error = "",
 ): string {
-  if (provider.driver !== "claudeAgent") return autoQuotaPool(provider.driver, model);
+  if (provider.driver !== "claudeAgent") return autoWorkerBenchPool(provider.driver, model, error);
   if (exhaustedUsageWindow(provider, now, model)?.id.startsWith("seven_day_")) return model;
   const windowResets = (provider.usageLimits?.windows ?? [])
     .map((window) => Date.parse(window.resetsAt ?? ""))
