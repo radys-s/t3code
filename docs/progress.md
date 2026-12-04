@@ -481,3 +481,13 @@ fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
 - The top bar lists Claude A, B and W and Codex (`Cx`) with distinct labels. W had shown as a second "A" and Codex was filtered out. Observed in a dev server on copied settings: `A 0·100  B 0·14  W 50·10  Cx 22·35`.
 - Free-worker review of the Claude worker change found two real gaps, both fixed with tests: a model-only target skipped the spare-quota pick, and a rate limit without a spent window benched the whole login. Left open, both older than this work: Antigravity's Claude Opus is accepted as a worker, and targets on a linked peer environment skip the Auto worker rules.
 - 81 autoModel tests, 534 Claude adapter tests and the turn-start guidance tests pass. `check:changed` passed except one citation-draft browser test that passes alone (twice). Whether Fast turns are actually shorter is not measured yet.
+
+## 2026-12-04: Fast toggle, keyword and worker gaps closed, hidden-model fallback
+
+- The Fast pace is now a declared option on every Auto row (`autoFast`, a boolean), so the model picker's option column shows a "Fast" switch with no custom UI, and the trigger reads "Auto High Fast". A routed thread hands its pace back through `autoLevelSelection`, so the switch shows what the thread runs at. Off is sent as `false`, which also ends a pace that came from "auto fast" in a message.
+- "auto fast" and "auto high" count only where a line starts or ends with them. A mention inside a sentence changes nothing.
+- Auto refuses Opus and Fable as workers on any provider (Antigravity's Claude Opus passed before) and applies the same rule to targets on a linked machine, where the thread must name the driver and the model.
+- A thread that Auto routed to a model hidden on its Auto account kept falling back to the first visible model in the composer (seen live as Auto medium running on the legacy Fable 5.1, without the Auto stamp). The Auto rows were fixed on 2026-12-03 (`172494c575`); the routed model itself is now kept too.
+- What did not work: driving the dev app through the Browser panel. The T3 window was not on screen, so the panel produced no frames and scripted clicks did nothing. The switch is proven in a headless browser test instead; the full click-to-server round trip was not observed in a running app.
+- 82 router tests, the composer store tests, the orchestrator worker test and 3 effort-column browser tests pass. `check:changed` passed after one pinned Codex catalog expectation was updated for the new option.
+- Next: watch real "auto fast" runs for duration, and check the Fast switch on mobile, which renders model options from the same descriptors but was not opened.

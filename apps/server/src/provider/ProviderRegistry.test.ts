@@ -635,7 +635,10 @@ it.layer(
           ].map((model) => ({
             ...model,
             isCustom: false,
-            capabilities: { optionDescriptors: [] },
+            // Every Auto row offers the fast pace as a toggle.
+            capabilities: {
+              optionDescriptors: [{ id: "autoFast", label: "Fast", type: "boolean" }],
+            },
           })),
         ]);
         assert.deepStrictEqual(status.skills, [

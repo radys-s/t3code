@@ -1530,6 +1530,11 @@ describe("fast pace", () => {
     const fast = route("high", "auto fast");
     expect(isFastAutoSelection(route("high", "continue", fast))).toBe(true);
     expect(isFastAutoSelection(route("high", undefined, fast))).toBe(true);
+    // The picker reads the pace back from the routed thread, for its Fast toggle.
+    expect(autoLevelSelection(fast)).toMatchObject({
+      model: "auto-high",
+      options: [{ id: "autoFast", value: true }],
+    });
     const normal = route("high", "auto normal", fast);
     expect([effort(normal), isFastAutoSelection(normal)]).toEqual(["max", false]);
     const pace = (value: boolean, current?: ModelSelection) =>

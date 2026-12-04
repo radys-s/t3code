@@ -200,6 +200,11 @@ export function isAutoModelSlug(slug: string | null | undefined): boolean {
   );
 }
 
+/** The options an Auto row offers in pickers: the fast pace as a toggle. */
+export const AUTO_MODEL_OPTION_DESCRIPTORS = [
+  { id: AUTO_FAST_OPTION_ID, label: "Fast", type: "boolean" as const },
+];
+
 /** The Auto rows appended to provider catalogs. */
 export const AUTO_LEVEL_MODELS = [
   ...AUTO_LEVELS.map((level) => ({
@@ -227,6 +232,11 @@ function stampedLevel(selection: ModelSelection | null | undefined): AutoLevel |
 function fastOption(selection: ModelSelection | null | undefined): boolean | undefined {
   const value = selection?.options?.find((option) => option.id === AUTO_FAST_OPTION_ID)?.value;
   return typeof value === "boolean" ? value : undefined;
+}
+
+/** Whether an Auto row's options ask for the fast pace, for the picker's label. */
+export function asksForAutoFast(options: ModelSelection["options"]): boolean {
+  return options?.some(({ id, value }) => id === AUTO_FAST_OPTION_ID && value === true) === true;
 }
 
 /** Whether a routed Auto thread runs at the fast pace. */
@@ -281,12 +291,15 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
   selection: T,
 ): T | ModelSelection {
   const level = stampedLevel(selection);
+  const fast = fastOption(selection);
   return selection && level
     ? {
         instanceId: selection.instanceId,
         model: isAdaptiveAutoSelection(selection)
           ? ADAPTIVE_MODEL_SLUG
           : `${AUTO_MODEL_SLUG}-${level}`,
+        // The pace rides along so the picker's Fast toggle shows what the thread runs at.
+        ...(fast === undefined ? {} : { options: [{ id: AUTO_FAST_OPTION_ID, value: fast }] }),
       }
     : selection;
 }

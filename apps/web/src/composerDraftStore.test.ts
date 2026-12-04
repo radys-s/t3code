@@ -1806,6 +1806,57 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
+  it("shows an Auto thread's fast pace from the thread and from a pending toggle", () => {
+    const auto = ProviderInstanceId.make("claudeAuto");
+    const fast = (value: boolean) => [{ id: "autoFast", value }];
+    const derive = (
+      threadOptions: NonNullable<ModelSelection["options"]> | undefined,
+      draftOptions?: NonNullable<ModelSelection["options"]>,
+    ) =>
+      deriveEffectiveComposerModelState({
+        threadStarted: true,
+        draft: draftOptions
+          ? {
+              activeProvider: auto,
+              modelSelectionByProvider: {
+                [auto]: { instanceId: auto, model: "auto-high", options: draftOptions },
+              },
+              modelSelectionExplicit: true,
+            }
+          : null,
+        providers: [
+          {
+            instanceId: auto,
+            driver: CLAUDE_AGENT_DRIVER,
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [{ slug: "auto-high", name: "Auto High", isCustom: false, capabilities: {} }],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        selectedProvider: CLAUDE_AGENT_DRIVER,
+        selectedInstanceId: auto,
+        // What the chat view passes for a routed thread: its Auto level, with the pace.
+        threadModelSelection: {
+          instanceId: auto,
+          model: "auto-high",
+          ...(threadOptions ? { options: threadOptions } : {}),
+        },
+        projectModelSelection: null,
+        settings: DEFAULT_UNIFIED_SETTINGS,
+      }).modelOptions?.[auto];
+
+    expect(derive(fast(true))).toEqual(fast(true));
+    expect(derive(undefined, fast(true))).toEqual(fast(true));
+    // Switching it off in the composer wins over the thread's running pace.
+    expect(derive(fast(true), fast(false))).toEqual(fast(false));
+  });
+
   it("keeps the model Auto routed a thread to where that model is hidden", () => {
     const autoW = ProviderInstanceId.make("claudeAutoW");
     const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: {} });

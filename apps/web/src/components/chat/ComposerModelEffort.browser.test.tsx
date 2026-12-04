@@ -4,6 +4,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { AUTO_MODEL_OPTION_DESCRIPTORS } from "@t3tools/shared/autoModel";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
@@ -145,4 +146,47 @@ it("focuses a reasoning level by its first letter without selecting it", async (
   await expect
     .element(screen.getByRole("radio", { name: "High" }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+it("offers the fast pace as a switch on an Auto row and sends it both ways", async () => {
+  const sent: Array<ReadonlyArray<ProviderOptionSelection> | undefined> = [];
+  function AutoColumn() {
+    const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+    return (
+      <div data-model-picker-effort>
+        <ComposerEffortColumn
+          traits={{
+            provider: ProviderDriverKind.make("claudeAgent"),
+            instanceId: ProviderInstanceId.make("claudeAuto"),
+            models: [
+              {
+                slug: "auto-high",
+                name: "Auto High",
+                isCustom: false,
+                capabilities: createModelCapabilities({
+                  optionDescriptors: AUTO_MODEL_OPTION_DESCRIPTORS,
+                }),
+              },
+            ],
+            model: "auto-high",
+            modelOptions: options,
+            onModelOptionsChange: (next) => {
+              sent.push(next);
+              setOptions(next ?? []);
+            },
+          }}
+        />
+      </div>
+    );
+  }
+  await using screen = await render(<AutoColumn />, { router: false });
+  const fast = screen.getByRole("switch", { name: "Fast" });
+  await expect.element(fast).toHaveAttribute("aria-checked", "false");
+
+  await userEvent.click(screen.getByText("Fast"));
+  await expect.element(fast).toHaveAttribute("aria-checked", "true");
+  await userEvent.click(screen.getByText("Fast"));
+  await expect.element(fast).toHaveAttribute("aria-checked", "false");
+  // Off is sent as false, so it also ends a pace the thread got from "auto fast" in a message.
+  expect(sent).toEqual([[{ id: "autoFast", value: true }], [{ id: "autoFast", value: false }]]);
 });

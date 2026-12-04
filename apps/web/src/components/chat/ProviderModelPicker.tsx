@@ -26,7 +26,7 @@ import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPick
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { AUTO_LEVEL_MODELS, isAutoModelSlug } from "@t3tools/shared/autoModel";
+import { AUTO_LEVEL_MODELS, asksForAutoFast, isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { describeAutoRoute } from "./autoRoute";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -192,9 +192,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const autoRouteFor = (slug: string) =>
     describeAutoRoute({ entries: props.instanceEntries, model: slug, now });
   // The button names the chosen Auto level; the model it routes to now goes in the tooltip.
-  const autoName =
+  const autoLevelName =
     AUTO_LEVEL_MODELS.find((model) => model.slug === props.model)?.name ??
     (selectedModel ? getDisplayModelName(selectedModel) : "Auto");
+  const autoName = asksForAutoFast(props.modelSelectionOptions)
+    ? `${autoLevelName} Fast`
+    : autoLevelName;
   const triggerTitle = isAuto
     ? autoName
     : selectedModel

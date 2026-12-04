@@ -1,4 +1,4 @@
-import { AUTO_LEVEL_MODELS } from "@t3tools/shared/autoModel";
+import { AUTO_LEVEL_MODELS, AUTO_MODEL_OPTION_DESCRIPTORS } from "@t3tools/shared/autoModel";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -1317,7 +1317,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
               ...AUTO_LEVEL_MODELS.map((model) => ({
                 ...model,
                 isCustom: false,
-                capabilities: createModelCapabilities({ optionDescriptors: [] }),
+                capabilities: createModelCapabilities({
+                  optionDescriptors: AUTO_MODEL_OPTION_DESCRIPTORS,
+                }),
               })),
             ],
     ),
