@@ -1242,6 +1242,15 @@ describe("resolveAutoModelSelection", () => {
     expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
   });
 
+  it("benches only the model when its limit resets after every window the account reports", () => {
+    // Pro bills Fable from paid credits that reset at the month's end; the account has room.
+    const pro = withWeekly(claude("claudeAgent_2", 79), 24, inHours(121));
+    const monthEnd = Date.parse(inHours(27 * 24));
+    expect(autoBenchPool(pro, "claude-fable-5-2", now, monthEnd)).toBe("claude-fable-5-2");
+    expect(autoBenchPool(pro, "claude-fable-5-2", now, Date.parse(inHours(121)))).toBe("*");
+    expect(autoBenchPool(pro, "claude-fable-5-2", now)).toBe("*");
+  });
+
   it("maps Antigravity models to their quota pools and other providers to the whole account", () => {
     // Hydrogen and Flash share one quota; Claude 4.6 and GPT-OSS share the third-party one.
     expect(autoQuotaPool("antigravity", "gemini-4-hydrogen")).toBe("gemini");

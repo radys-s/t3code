@@ -165,7 +165,7 @@ export function autoWorkerBench(input: {
     // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
     pool:
       shell.lastErrorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
-        ? autoBenchPool(provider, model, nowMs)
+        ? autoBenchPool(provider, model, nowMs, Number.isFinite(resetMs) ? resetMs : undefined)
         : autoQuotaPool(provider.driver, model),
   };
 }
@@ -226,7 +226,16 @@ export const make = Effect.gen(function* () {
       // Bench the instance either way, so the next message the user sends routes around it.
       // A usage limit benches only the exhausted pool where the provider says which one
       // (see autoBenchPool); anything else benches the whole instance.
-      const pool = plan.modelLimit && failed ? autoBenchPool(failed, failedModel, nowMs) : "*";
+      const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
+      const pool =
+        plan.modelLimit && failed
+          ? autoBenchPool(
+              failed,
+              failedModel,
+              nowMs,
+              Number.isFinite(resetMs) ? resetMs : undefined,
+            )
+          : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);
       // The same switch as resuming at reset: off means T3 sends nothing on its own.
       if (!(yield* settings.getSettings).autoResumeLimitedThreads) return;

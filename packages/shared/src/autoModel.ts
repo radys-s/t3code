@@ -128,11 +128,26 @@ export function autoQuotaPool(driver: string, model: string): string {
 
 /**
  * What a usage-limit failure benches: on Claude only the failed model when the exhausted window
- * is that model's weekly allowance (Opus out leaves Fable and Sonnet usable), else the account.
+ * is that model's weekly allowance (Opus out leaves Fable and Sonnet usable), or when the limit
+ * resets after every window the account reports, a separate meter such as Pro's paid Fable
+ * credits. Otherwise the account.
  */
-export function autoBenchPool(provider: ServerProvider, model: string, now: number): string {
+export function autoBenchPool(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  limitResetsAt?: number,
+): string {
   if (provider.driver !== "claudeAgent") return autoQuotaPool(provider.driver, model);
-  return exhaustedUsageWindow(provider, now, model)?.id.startsWith("seven_day_") ? model : "*";
+  if (exhaustedUsageWindow(provider, now, model)?.id.startsWith("seven_day_")) return model;
+  const windowResets = (provider.usageLimits?.windows ?? [])
+    .map((window) => Date.parse(window.resetsAt ?? ""))
+    .filter(Number.isFinite);
+  return limitResetsAt !== undefined &&
+    windowResets.length > 0 &&
+    limitResetsAt > Math.max(...windowResets)
+    ? model
+    : "*";
 }
 
 /** Windows the server derives from Auto's own state for display; routing skips them. */
