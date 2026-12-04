@@ -383,6 +383,37 @@ describe("resolveAutoModelSelection", () => {
       });
     });
 
+    it("keeps the Fable account for High: Medium takes Opus from the other plans", () => {
+      const medium = (providers: ReadonlyArray<ServerProvider>, current?: ModelSelection) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          providers,
+          now,
+          ...(current ? { current } : {}),
+        });
+      const proA = withWeekly(claude("claudeAuto", 0), 40, inHours(100));
+      // W is the furthest under its weekly pace, which used to win Medium's Opus.
+      const picked = medium([proA, proB, maxW])?.selection;
+      expect(picked?.model).toBe("claude-opus-5-5");
+      expect(picked?.instanceId).not.toBe("claudeAutoW");
+      const spent = (provider: ServerProvider) => withWeekly(provider, 97, inHours(100));
+      expect(medium([spent(proA), spent(proB), maxW])?.selection).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+      // A Medium thread parked on W moves back once a Pro account has room.
+      const onW = medium([spent(proA), spent(proB), maxW])!.selection;
+      expect(medium([proA, spent(proB), maxW], onW)).toMatchObject({
+        sticky: false,
+        selection: { instanceId: "claudeAuto" },
+      });
+      // High's own fallback may still use W's Opus when its Fable allowance is spent.
+      expect(high([spent(proB), withWindow(maxW, fableWindow(100))])?.selection).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+    });
+
     it("never routes Fable to a Pro account, which would bill it as credits", () => {
       const fableSpent = withWindow(maxW, fableWindow(100));
       for (const providers of [[proB], [proB, fableSpent]]) {
@@ -425,7 +456,7 @@ describe("resolveAutoModelSelection", () => {
 
   it("counts a one-model weekly window only for that model", () => {
     // A's nearly spent Opus allowance resets late, so A has little Opus quota to lose. B's nearly
-    // spent allowance is Fable's, which does not slow B's Opus pace.
+    // spent allowance is Sonnet's, which does not slow B's Opus pace.
     const providers = [
       withWeekly(
         withWeekly(claude("claudeAuto", 50), 20, inHours(30)),
@@ -437,7 +468,7 @@ describe("resolveAutoModelSelection", () => {
         withWeekly(claude("claudeAutoB", 10), 50, inHours(100)),
         85,
         inHours(140),
-        "seven_day_fable",
+        "seven_day_sonnet",
       ),
     ];
     expect(routeTo(providers)).toBe("claudeAutoB");
@@ -446,9 +477,9 @@ describe("resolveAutoModelSelection", () => {
   it("checks room only against windows that limit the candidate model", () => {
     const weeklyReset = inHours(48);
     const a = withWindow(withWeekly(claude("claudeAuto", 50), 20, weeklyReset), {
-      id: "seven_day_fable",
+      id: "seven_day_sonnet",
       kind: "weekly",
-      label: "Weekly · Fable",
+      label: "Weekly · Sonnet",
       usedPercent: 95,
       resetsAt: weeklyReset,
     });

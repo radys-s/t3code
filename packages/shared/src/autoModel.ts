@@ -44,8 +44,9 @@ const claude = (model: string, effort: string): AutoCandidate => ({
 });
 /** Fable counts against the plan only on Max and Team premium seats (its own weekly allowance);
  * Pro bills it as usage credits, so Auto never routes it there. */
+const FABLE_MODEL = "claude-fable-5-2";
 const fable = (effort: string): AutoCandidate => ({
-  ...claude("claude-fable-5-2", effort),
+  ...claude(FABLE_MODEL, effort),
   ownAllowance: true,
 });
 const codex = (model: string, effort: string): AutoCandidate => ({
@@ -867,6 +868,22 @@ export function resolveAutoModelSelection(
         .map((provider) => ({ provider, candidate, order })),
     );
 
+  // Below High, a Claude account with a Fable allowance is held back for High: its other models
+  // spend the weekly quota Fable runs on. It takes such work only when nothing else has room.
+  const heldForFable = (option: AutoOption) =>
+    level !== "high" &&
+    option.provider.driver === "claudeAgent" &&
+    !option.candidate.ownAllowance &&
+    hasOwnAllowance(option.provider, FABLE_MODEL);
+  const hasRoom = (option: AutoOption) =>
+    budgetRank(option.provider, option.candidate.model, input.now) < 2;
+  const bestIn = (options: ReadonlyArray<AutoOption>) =>
+    bestOption(
+      options.filter((option) => !heldForFable(option) && hasRoom(option)),
+      input.now,
+      input,
+    ) ?? bestOption(options, input.now, input);
+
   const current = input.current;
   if (current && !isAutoModelSlug(current.model)) {
     const provider = providers.find((entry) => entry.instanceId === current.instanceId);
@@ -890,7 +907,14 @@ export function resolveAutoModelSelection(
       open(provider, candidate) &&
       !overDailyCap(provider, candidate.model, input) &&
       budgetRank(provider, candidate.model, input.now) < 2 &&
-      !betterHasRoom
+      !betterHasRoom &&
+      // A thread parked on the held-back account leaves once another one has room.
+      !(
+        heldForFable({ provider, candidate, order: 0 }) &&
+        optionsIn(tiers[tierIndex] ?? [], false).some(
+          (option) => !heldForFable(option) && hasRoom(option),
+        )
+      )
     ) {
       return {
         selection: toSelection(provider, candidate, level, adaptive, fast),
@@ -903,7 +927,7 @@ export function resolveAutoModelSelection(
 
   for (const allowOverCap of [false, true]) {
     for (const tier of tiers) {
-      const best = bestOption(optionsIn(tier, allowOverCap), input.now, input);
+      const best = bestIn(optionsIn(tier, allowOverCap));
       if (best) {
         return {
           selection: toSelection(best.provider, best.candidate, level, adaptive, fast),
