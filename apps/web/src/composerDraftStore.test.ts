@@ -1806,6 +1806,49 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
+  it("keeps the model Auto routed a thread to where that model is hidden", () => {
+    const autoW = ProviderInstanceId.make("claudeAutoW");
+    const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: {} });
+    const derive = (options: ModelSelection["options"]) =>
+      deriveEffectiveComposerModelState({
+        threadStarted: true,
+        draft: null,
+        providers: [
+          {
+            instanceId: autoW,
+            driver: CLAUDE_AGENT_DRIVER,
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [model("claude-fable-5-1"), model("claude-opus-5-5")],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        selectedProvider: CLAUDE_AGENT_DRIVER,
+        selectedInstanceId: autoW,
+        threadModelSelection: { instanceId: autoW, model: "claude-opus-5-5", options },
+        projectModelSelection: null,
+        settings: {
+          ...DEFAULT_UNIFIED_SETTINGS,
+          providerModelPreferences: {
+            [autoW]: { hiddenModels: ["claude-opus-5-5"], modelOrder: [] },
+          },
+        },
+      });
+
+    const routed = derive([
+      { id: "effort", value: "medium" },
+      { id: "auto", value: "medium" },
+    ]);
+    expect(routed.selectedModel).toBe("claude-opus-5-5");
+    // A model the user hid by hand still gives way to a visible one.
+    expect(derive([{ id: "effort", value: "medium" }]).selectedModel).toBe("claude-fable-5-1");
+  });
+
   it("retains an unavailable provider pick through differing durable model updates", () => {
     const store = useComposerDraftStore.getState();
     const pick = createModelSelection(CODEX_SECONDARY_INSTANCE, "gpt-5.5", [

@@ -57,6 +57,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
+import { routedAutoLevel } from "@t3tools/shared/autoModel";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
   readInstanceCustomModels,
@@ -1305,7 +1306,14 @@ export function deriveEffectiveComposerModelState(input: {
     input.selectedInstanceId !== null &&
     input.selectedInstanceId !== undefined &&
     input.threadModelSelection?.instanceId === input.selectedInstanceId;
+  // Auto routes a thread to models hidden on its Auto account; hiding only shortens the list
+  // there, so the routed model must not be swapped for the first visible one.
+  const autoRoutedModel =
+    preserveThreadModel && routedAutoLevel(input.threadModelSelection) !== undefined
+      ? baseModelCandidate
+      : null;
   const baseModel =
+    autoRoutedModel ??
     (input.selectedInstanceId
       ? resolveAppModelSelectionForInstance(
           input.selectedInstanceId,
