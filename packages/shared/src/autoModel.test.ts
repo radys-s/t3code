@@ -1477,11 +1477,11 @@ describe("pickAutoWorker", () => {
       now,
       blocked: never,
     };
-    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 49 }) })).toEqual({
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 79 }) })).toEqual({
       instanceId: "free",
       model,
     });
-    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 50 }) })).toEqual({
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 80 }) })).toEqual({
       instanceId: "free",
       model: fallback,
     });
@@ -1507,7 +1507,7 @@ describe("pickAutoWorker", () => {
         providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
         driver: "opencode",
         now,
-        turnsToday: turnsFrom({ "free|openrouter": 50 }),
+        turnsToday: turnsFrom({ "free|openrouter": 80 }),
         blocked: never,
       }),
     ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
@@ -1534,7 +1534,7 @@ describe("pickAutoWorker", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
     expect(autoDailyCap("opencode", "opencode/big-pickle")).toBe(100);
-    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(50);
+    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(80);
     expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
     expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
   });
