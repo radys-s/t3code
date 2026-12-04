@@ -11,6 +11,7 @@ import {
   isAutoOrchestratorOnlyTarget,
   autoModelOptionDescriptors,
   autoSwitchNote,
+  autoPickOptions,
   isSuperAutoSelection,
   pickSuperWorker,
   AUTO_DAILY_TURN_CAPS,
@@ -1734,6 +1735,42 @@ describe("Auto switches", () => {
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
     expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
+  });
+
+  it("gives a pick of an Auto row the switches its thread runs with", () => {
+    const thread = (level: string, ...on: ReadonlyArray<string>): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.2-sol",
+      options: [{ id: "auto", value: level }, ...on.map((id) => ({ id, value: true }))],
+    });
+    const off = [
+      { id: "autoSwarm", value: false },
+      { id: "autoSuper", value: false },
+    ];
+    // The High row remembered both switches off and ended a Medium thread's swarm (2026-12-04).
+    expect(autoPickOptions("auto-high", thread("medium", "autoSwarm"), off)).toEqual([
+      { id: "autoSuper", value: false },
+      { id: "autoSwarm", value: true },
+    ]);
+    // Super exists only at High, so a thread below it says nothing about it: the row's memory stays.
+    expect(
+      autoPickOptions("auto-high", thread("medium"), [{ id: "autoSuper", value: true }]),
+    ).toEqual([
+      { id: "autoSuper", value: true },
+      { id: "autoSwarm", value: false },
+    ]);
+    expect(autoPickOptions("auto-high", thread("high", "autoSwarm", "autoSuper"), off)).toEqual([
+      { id: "autoSwarm", value: true },
+      { id: "autoSuper", value: true },
+    ]);
+    expect(autoPickOptions("auto-medium", thread("high", "autoSwarm", "autoSuper"), off)).toEqual([
+      { id: "autoSwarm", value: true },
+    ]);
+    // Any other pick, and a thread not on Auto, keep what the row remembered.
+    expect(autoPickOptions("claude-opus-5-5", thread("high", "autoSwarm"), off)).toBe(off);
+    const plain = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" };
+    expect(autoPickOptions("auto-high", plain, off)).toBe(off);
+    expect(autoPickOptions("auto-high", plain, undefined)).toBeUndefined();
   });
 
   it("keeps Codex, every Claude login and every Opus or Fable for orchestration", () => {

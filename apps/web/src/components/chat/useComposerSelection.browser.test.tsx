@@ -84,7 +84,11 @@ function Picker(props: {
   runtime: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
   model?: string;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
+  instance?: ProviderInstanceId;
+  providers?: ReadonlyArray<ServerProvider>;
 }) {
+  const instance = props.instance ?? cursor;
+  const providerStatuses = props.providers ?? providers;
   const { onProviderModelSelectStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
@@ -93,7 +97,7 @@ function Picker(props: {
     activeRuntime: props.runtime,
     activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
     settings: DEFAULT_UNIFIED_SETTINGS,
-    providerStatuses: providers,
+    providerStatuses,
     lockedProvider: null,
     supportsProviderSwitchingViaHandoff: true,
     multipleModelSelections: null,
@@ -107,7 +111,7 @@ function Picker(props: {
   return (
     <button
       type="button"
-      onClick={() => onProviderModelSelectStable(cursor, props.model ?? stored.model)}
+      onClick={() => onProviderModelSelectStable(instance, props.model ?? stored.model)}
     >
       Pick the model
     </button>
@@ -227,5 +231,85 @@ it("keeps a queued edit's model pick in its own draft", async () => {
     "auto-smart",
   );
   expect(store.getComposerDraft(threadRef)).toBeNull();
+  expect(setModelSelection).not.toHaveBeenCalled();
+});
+
+it("picking another Auto row keeps the switches the thread runs with", async () => {
+  const { setModelSelection } = setup();
+  const claudeAuto = ProviderInstanceId.make("claudeAuto");
+  const codex = ProviderInstanceId.make("codex");
+  const autoProviders: ReadonlyArray<ServerProvider> = [
+    {
+      instanceId: codex,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: claudeAuto,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "auto-medium", name: "Auto Medium", isCustom: false, capabilities: {} },
+        { slug: "auto-high", name: "Auto High", isCustom: false, capabilities: {} },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  const thread = {
+    environmentId,
+    id: ThreadId.make("thread-auto-swarm"),
+    modelSelection: createModelSelection(codex, "gpt-6.2-sol", [
+      { id: "auto", value: "medium" },
+      { id: "autoSwarm", value: true },
+    ]),
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  useComposerDraftStore.setState({
+    stickyOptionsByModelByProvider: {
+      [claudeAuto]: {
+        "auto-high": [
+          { id: "autoSwarm", value: false },
+          { id: "autoSuper", value: false },
+        ],
+      },
+    },
+  });
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker
+        thread={thread}
+        runtime={null}
+        model="auto-high"
+        instance={claudeAuto}
+        providers={autoProviders}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+
+  // Another instance's pick is saved with the next message, so the draft holds what gets sent.
+  const options = useComposerDraftStore
+    .getState()
+    .getComposerDraft(scopeThreadRef(environmentId, thread.id))?.modelSelectionByProvider[
+    claudeAuto
+  ]?.options;
+  expect(options).toEqual([
+    { id: "autoSuper", value: false },
+    { id: "autoSwarm", value: true },
+  ]);
   expect(setModelSelection).not.toHaveBeenCalled();
 });

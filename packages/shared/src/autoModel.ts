@@ -333,6 +333,27 @@ export function autoSwitchNote(selection: ModelSelection | null | undefined): st
   return notes.length > 0 ? notes.join("\n\n") : undefined;
 }
 
+/**
+ * The options a pick of an Auto row starts with in a thread already on Auto. Swarm and Super
+ * belong to the thread, so a row's remembered "off" must not end what the thread runs with.
+ * Super exists only at High: below it the thread says nothing, and the row's memory stays.
+ */
+export function autoPickOptions(
+  pickModel: string,
+  thread: ModelSelection | null | undefined,
+  remembered: ModelSelection["options"],
+): ModelSelection["options"] {
+  const level = stampedLevel(thread);
+  if (!isAutoModelSlug(pickModel) || level === undefined) return remembered;
+  const takesSuper = level === "high" && pickModel === `${AUTO_MODEL_SLUG}-high`;
+  const keepsRemembered = pickModel === `${AUTO_MODEL_SLUG}-high` && !takesSuper;
+  return [
+    ...(remembered ?? []).filter((option) => keepsRemembered && option.id === AUTO_SUPER_OPTION_ID),
+    { id: AUTO_SWARM_OPTION_ID, value: swarmOption(thread) === true },
+    ...(takesSuper ? [{ id: AUTO_SUPER_OPTION_ID, value: superOption(thread) === true }] : []),
+  ];
+}
+
 export function isAutoModelSelection(selection: ModelSelection | null | undefined): boolean {
   return isAutoModelSlug(selection?.model) || stampedLevel(selection) !== undefined;
 }
