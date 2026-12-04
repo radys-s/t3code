@@ -1516,6 +1516,9 @@ describe("fast pace", () => {
       "make it fast",
       "auto fastest",
       "semi-auto fast",
+      // A mention inside a sentence is not a command.
+      "why did auto fast switch on by itself?",
+      "the auto high fast keyword needs a test",
       "autofast",
       "breakfast",
     ]) {

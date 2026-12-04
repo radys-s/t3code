@@ -309,11 +309,24 @@ const APPROVAL_WORD =
   "(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)";
 const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s,.!]*$`, "iu");
 
-const EXPLICIT_LEVEL =
-  /(?<![\p{L}-])auto[ -](?:(?:fast|normal)[ -])?(low|medium|high|max)(?![\p{L}-])/iu;
+// A level or pace is a command only where a line starts or ends with it ("auto fast: fix
+// the tests", "fix the tests, auto high"). Mid-sentence it is a mention and changes nothing.
+const autoCommand = (words: string) =>
+  new RegExp(
+    `(?:^|\\n)[ \\t]*auto[ -]${words}(?![\\p{L}-])|(?<![\\p{L}-])auto[ -]${words}[ \\t.!]*(?:\\n|$)`,
+    "iu",
+  );
+const LEVEL_WORD = "(?:low|medium|high|max)";
+const PACE_WORD = "(?:fast|normal)";
+const EXPLICIT_LEVEL = autoCommand(`(?:${PACE_WORD}[ -])?(${LEVEL_WORD})(?:[ -]${PACE_WORD})?`);
 /** "auto fast", "auto high fast" and "auto fast high" turn the fast pace on; "auto normal" turns it off. */
-const EXPLICIT_PACE =
-  /(?<![\p{L}-])auto[ -](?:(?:low|medium|high|max)[ -])?(fast|normal)(?:[ -](?:low|medium|high|max))?(?![\p{L}-])/iu;
+const EXPLICIT_PACE = autoCommand(`(?:${LEVEL_WORD}[ -])?(${PACE_WORD})(?:[ -]${LEVEL_WORD})?`);
+const namedIn = (pattern: RegExp, text: string) =>
+  pattern
+    .exec(text)
+    ?.slice(1)
+    .find((value) => value !== undefined)
+    ?.toLowerCase();
 
 /** A pace named in the message wins, then one set on the selection, then the thread's current one. */
 function autoFast(
@@ -321,7 +334,7 @@ function autoFast(
   selection: ModelSelection,
   current: ModelSelection | null | undefined,
 ): boolean {
-  const named = task && EXPLICIT_PACE.exec(task.text)?.[1]?.toLowerCase();
+  const named = task && namedIn(EXPLICIT_PACE, task.text);
   if (named) return named === "fast";
   return fastOption(selection) ?? fastOption(current) ?? false;
 }
@@ -337,7 +350,7 @@ function pacedCandidate(candidate: AutoCandidate, fast: boolean): AutoCandidate 
 function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
   const text = task.text.trim();
   // A named level ("auto high", "auto max" = high) beats the estimate, from the user or the agent.
-  const named = EXPLICIT_LEVEL.exec(text)?.[1]?.toLowerCase();
+  const named = namedIn(EXPLICIT_LEVEL, text);
   if (named) return AUTO_LEVELS.find((level) => level === named) ?? "high";
   // A short approval ("ano, pokračuj", "yes, go ahead") carries on at the level that planned it.
   if (!task.hasAttachments && text.length <= 40 && !text.includes("?") && APPROVAL.test(text)) {
