@@ -1545,6 +1545,20 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "free", model: openrouter });
   });
 
+  it("skips an OpenRouter free model that is benched on its own", () => {
+    const first = "openrouter/example/first:free";
+    const second = "openrouter/example/second:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", [first, second])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (_instanceId, pool) => pool === first,
+      }),
+    ).toEqual({ instanceId: "free", model: second });
+  });
+
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();

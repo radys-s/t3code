@@ -11,7 +11,7 @@ import {
 import {
   AUTO_WORKER_DRIVERS,
   autoBenchPool,
-  autoQuotaPool,
+  autoWorkerBenchPool,
   isAdaptiveAutoSelection,
   routedAutoLevel,
 } from "@t3tools/shared/autoModel";
@@ -40,6 +40,11 @@ const CAPACITY_CODES: ReadonlySet<string> = new Set([
 ]);
 /** A cancelled or unpaid Claude plan: its token still looks valid, but every turn fails. */
 const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;
+/** The provider cannot serve the model at all: removed, or refused by the account's data policy. */
+const UNROUTABLE_MODEL_ERROR =
+  /\b0 endpoints out of\b|\bNo endpoints\b|\bModel (?:is )?unavailable\b/i;
+/** Neither heals within minutes, and each retry costs the orchestrator a failed worker. */
+const UNROUTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** A limit without a reported reset benches the instance this long. */
 const LIMIT_COOLDOWN_MS = 30 * 60_000;
 /** No capacity is usually short-lived. */
@@ -151,10 +156,18 @@ export function autoWorkerBench(input: {
     return null;
   const limited =
     shell.lastErrorClass === "usage_limit" || LAPSED_PLAN_ERROR.test(shell.lastError ?? "");
-  if (!limited && !CAPACITY_CODES.has(shell.lastErrorCode ?? "")) return null;
+  const error = shell.lastError ?? "";
+  if (!limited && !CAPACITY_CODES.has(shell.lastErrorCode ?? "")) {
+    return shell.lastErrorCode === "provider.no-route" || UNROUTABLE_MODEL_ERROR.test(error)
+      ? { untilMs: nowMs + UNROUTABLE_COOLDOWN_MS, pool: model }
+      : null;
+  }
   // No capacity stays with the model; a Claude limit can cover the whole login, orchestrators too.
   if (!limited) {
-    return { untilMs: nowMs + CAPACITY_COOLDOWN_MS, pool: autoQuotaPool(provider.driver, model) };
+    return {
+      untilMs: nowMs + CAPACITY_COOLDOWN_MS,
+      pool: autoWorkerBenchPool(provider.driver, model, error),
+    };
   }
   const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
   return {
@@ -166,7 +179,7 @@ export function autoWorkerBench(input: {
     pool:
       shell.lastErrorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
         ? autoBenchPool(provider, model, nowMs, Number.isFinite(resetMs) ? resetMs : undefined)
-        : autoQuotaPool(provider.driver, model),
+        : autoWorkerBenchPool(provider.driver, model, error),
   };
 }
 

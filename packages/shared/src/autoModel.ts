@@ -151,6 +151,17 @@ export function autoBenchPool(
     : "*";
 }
 
+/**
+ * Which pool a failed worker's bench lands on. OpenRouter's free models share one daily allowance,
+ * but each is limited by its own upstream; only the account's limit ("free-models-per-day") takes
+ * them all.
+ */
+export function autoWorkerBenchPool(driver: string, model: string, error: string): string {
+  return isOpenRouterFreeModel(model) && !/free-models-per-/.test(error)
+    ? model
+    : autoQuotaPool(driver, model);
+}
+
 /** Windows the server derives from Auto's own state for display; routing skips them. */
 export const AUTO_WINDOW_ID_PREFIX = "auto-";
 
@@ -908,7 +919,10 @@ export function pickAutoWorker(input: {
           return { instanceId: provider.instanceId, model, pool, left, priority };
         }),
     )
-    .filter((c) => c.left > 0 && !input.blocked(c.instanceId, c.pool))
+    .filter(
+      (c) =>
+        c.left > 0 && !input.blocked(c.instanceId, c.pool) && !input.blocked(c.instanceId, c.model),
+    )
     .sort((a, b) => b.priority - a.priority || b.left - a.left);
   const preferred = candidates.find(
     (c) =>

@@ -345,6 +345,45 @@ describe("autoWorkerBench", () => {
     });
   });
 
+  it("benches one OpenRouter free model for its upstream's limit and the pool for the account's", () => {
+    const model = "openrouter/google/gemma-4-31b-it:free";
+    const upstream = worker({ lastError: "Provider returned error" });
+    expect(bench(upstream, provider("opencode"), model)?.pool).toBe(model);
+    const account = worker({ lastError: "Rate limit exceeded: free-models-per-day" });
+    expect(bench(account, provider("opencode"), model)?.pool).toBe("openrouter");
+  });
+
+  it("benches a model its provider cannot serve", () => {
+    const model = "openrouter/baidu/ernie-5.5-flash-preview:free";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.invalid-request",
+      lastError:
+        "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy.",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
+    });
+    const gone = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.no-route",
+      lastError: "Model unavailable: opencode/beam-free",
+    });
+    expect(bench(gone, provider("opencode"), "opencode/beam-free")?.pool).toBe(
+      "opencode/beam-free",
+    );
+    const busy = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "UNAVAILABLE",
+      lastError: "The model is unavailable right now. Try again later.",
+    });
+    expect(bench(busy, provider("antigravity"), "gemini-4-hydrogen")).toEqual({
+      untilMs: now + 5 * 60_000,
+      pool: "gemini",
+    });
+  });
+
   it("leaves orchestrators, top-level threads and other failures alone", () => {
     expect(bench(worker(), provider("codex"), "gpt-6-astra")).toBeNull();
     expect(bench(worker(), undefined)).toBeNull();
