@@ -1885,39 +1885,52 @@ const make = Effect.gen(function* () {
       return target;
     }
     const adapterIds = yield* loadOrchestrationCapableInstanceIds();
-    const enabled: Array<ServerProvider> = [];
+    const healthy: Array<ServerProvider> = [];
+    // One failed check after a ready one is often transient: dispatch re-probes it before refusing.
+    const retained: Array<ServerProvider> = [];
     for (const provider of providers) {
+      if (!AUTO_WORKER_DRIVERS.has(provider.driver)) continue;
+      const hasAdapter = adapterIds.has(provider.instanceId);
+      const candidates =
+        providerConstraints(provider, hasAdapter).length === 0
+          ? healthy
+          : provider.modelsRetained === true && hasAdapter
+            ? retained
+            : undefined;
       if (
-        AUTO_WORKER_DRIVERS.has(provider.driver) &&
-        providerConstraints(provider, adapterIds.has(provider.instanceId)).length === 0 &&
+        candidates !== undefined &&
         (yield* threadManagement.isProviderInstanceEnabledForProject({
           projectId,
           instanceId: provider.instanceId,
         }))
       ) {
-        enabled.push(provider);
+        candidates.push(provider);
       }
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const pickFrom = (
+      candidates: ReadonlyArray<ServerProvider>,
       pickDriver: string,
       requested: { readonly instanceId?: string; readonly model?: string },
     ) =>
       pickAutoWorker({
-        providers: enabled,
+        providers: candidates,
         driver: pickDriver,
         requested,
         now,
         turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
         blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
       });
+    const wanted = {
+      ...(target?.providerInstanceId === undefined
+        ? {}
+        : { instanceId: target.providerInstanceId }),
+      ...(target?.model === undefined ? {} : { model: target.model }),
+    };
     const pick =
-      pickFrom(driver, {
-        ...(target?.providerInstanceId === undefined
-          ? {}
-          : { instanceId: target.providerInstanceId }),
-        ...(target?.model === undefined ? {} : { model: target.model }),
-      }) ?? (driver === "claudeAgent" ? null : pickFrom("claudeAgent", {}));
+      pickFrom(healthy, driver, wanted) ??
+      (driver === "claudeAgent" ? null : pickFrom(healthy, "claudeAgent", {})) ??
+      pickFrom(retained, driver, wanted);
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",

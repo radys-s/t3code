@@ -3599,6 +3599,101 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("an Auto thread re-probes a worker whose last check failed after a ready one", () =>
+    Effect.gen(function* () {
+      const opencodeId = ProviderInstanceId.make("opencode");
+      clearAutoCooldowns();
+      const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
+      const refreshed: Array<string> = [];
+      let calls = 0;
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      const ready = providerSnapshot({
+        instanceId: opencodeId,
+        driver: ProviderDriverKind.make("opencode"),
+        model: "opencode/big-pickle",
+      });
+      const delegate = (opencode: ServerProvider) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Write the tests.",
+              target: {
+                driverKind: ProviderDriverKind.make("opencode"),
+                model: "opencode/big-pickle",
+              },
+              mode: "async",
+              clientRequestId: `delegate-auto-reprobe-${calls++}`,
+            })
+            .pipe(Effect.exit);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorService.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: () =>
+                      Effect.succeed(
+                        parentProjection([], {
+                          instanceId: codexInstanceId,
+                          model: "gpt-5.4",
+                          options: [{ id: "auto", value: "medium" }],
+                        }),
+                      ),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                    dispatch: (command: unknown) => {
+                      dispatched.push(command as (typeof dispatched)[number]);
+                      return Effect.die("stop after dispatch");
+                    },
+                  }),
+                  ServerSettings.layerTest(),
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({
+                    getProviders: Effect.succeed([codex, opencode]),
+                    refreshInstance: (instanceId) => {
+                      refreshed.push(instanceId);
+                      return Effect.succeed([codex, ready]);
+                    },
+                  }),
+                  adapterRegistryLayer([codexInstanceId, opencodeId]),
+                  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      const failedOnce: ServerProvider = {
+        ...ready,
+        status: "error",
+        message: "Health check timed out.",
+        modelsRetained: true,
+      };
+      const { modelsRetained: _retained, ...neverReady } = failedOnce;
+      yield* delegate(failedOnce);
+      const refused = yield* delegate(neverReady);
+      clearAutoCooldowns();
+      assert.deepEqual(refreshed, [opencodeId]);
+      assert.deepEqual(
+        dispatched.map((command) => command.modelSelection?.model),
+        ["opencode/big-pickle"],
+      );
+      assert.isTrue(Exit.isFailure(refused));
+      if (Exit.isFailure(refused)) {
+        assert.include(Cause.pretty(refused.cause), "Every Auto worker is out");
+      }
+    }),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");
