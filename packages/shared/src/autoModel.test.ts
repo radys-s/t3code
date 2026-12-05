@@ -604,10 +604,10 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("does not let unknown usage pull a sticky thread off a known account", () => {
-    const sol = {
+    const gpt = {
       ...claude("codex", 10, false),
       driver: ProviderDriverKind.make("codex"),
-      models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isCustom: false, capabilities: null }],
+      models: [{ slug: "gpt-6-astra", name: "GPT-6 Astra", isCustom: false, capabilities: null }],
     } as unknown as ServerProvider;
     const agy = {
       ...claude("agy", 0, false),
@@ -622,9 +622,9 @@ describe("resolveAutoModelSelection", () => {
       ],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-astra" };
     expect(
-      resolveAutoModelSelection({ selection: auto(), providers: [agy, sol], now, current }),
+      resolveAutoModelSelection({ selection: auto(), providers: [agy, gpt], now, current }),
     ).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
   });
 
@@ -779,21 +779,33 @@ describe("resolveAutoModelSelection", () => {
       ],
     });
     expect(pick("high", without("gpt-6.2-astra"))?.model).toBe("gpt-6-astra");
-    // Sol shares its tier with Antigravity Opus 4.6; this Codex reports no usage, so the
-    // Antigravity pool under its daily budget wins. With usage reported, budgets decide.
+    // Without Astra, High leaves Codex for Antigravity Opus 4.6: Sol is not an orchestrator.
     expect(pick("high", without("gpt-6.2-astra", "gpt-6-astra"))?.model).toBe(
       "claude-opus-4-6-thinking",
     );
     expect(pick("medium", plus)).toMatchObject({
       instanceId: "codex",
-      model: "gpt-6.2-sol",
+      model: "gpt-6.2-astra",
       options: [
         { id: "reasoningEffort", value: "medium" },
         { id: "auto", value: "medium" },
       ],
     });
-    // GPT-6.1 Sol shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
-    expect(pick("medium", without("gpt-6.2-sol"))?.model).toBe("claude-opus-4-6-thinking");
+    // GPT-6 Astra shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
+    expect(pick("medium", without("gpt-6.2-astra"))?.model).toBe("claude-opus-4-6-thinking");
+    const sols = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"];
+    for (const level of ["high", "medium", "low"]) {
+      expect(pick(level, sols)?.instanceId).not.toBe("codex");
+    }
+    // A thread Auto parked on Sol earlier moves to Astra on its next message.
+    expect(
+      resolveAutoModelSelection({
+        selection: auto("medium"),
+        providers: [...claudeOut, other("codex", "codex", plus, "reasoningEffort")],
+        now,
+        current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      }),
+    ).toMatchObject({ sticky: false, selection: { model: "gpt-6.2-astra" } });
     // Low starts with Luna (Claude is out here).
     expect(pick("low", plus)).toMatchObject({
       instanceId: "codex",
@@ -1654,7 +1666,8 @@ describe("Auto switches", () => {
   });
 
   it("gives a Super thread strong workers only on accounts with quota to spare", () => {
-    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-astra", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-fable-5-2", true)).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking", true)).toBe(

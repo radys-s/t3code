@@ -575,3 +575,18 @@ OpenRouter free models.
   slash commands skip it.
 - Each OpenCode session on OpenRouter costs about $0.00005 for its title, also on a free
   model: $0.0006 for the first 13 sessions.
+
+## 2026-12-05 — GPT Sol leaves Auto routing
+
+- Tomáš asked to stop seeing GPT Sol in Auto. Auto Medium now runs GPT-6.2 Astra at medium
+  effort in tier 1 and GPT-6 Astra at medium in tier 2 (were GPT-6.2 Sol and GPT-6.1 Sol).
+  Auto High drops GPT-6.2 Sol from tier 4. Super's Codex workers are GPT-6.2 Astra or
+  GPT-6 Luna.
+- A thread already on Sol is not sticky any more, so it moves to the best tier with room on
+  its next message. Picking Sol by hand still works; only Auto stops choosing it.
+
+**Proof.** Router tests: Medium picks GPT-6.2 Astra at medium; a catalog with only Sol never
+routes to Codex; a thread on Sol moves off it; Super accepts Astra and refuses Sol as a
+worker. `check:changed` passes (2574 tests).
+
+**Next.** Rebuild and restart so the live app stops routing to Sol.

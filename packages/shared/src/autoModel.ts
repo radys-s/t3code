@@ -79,23 +79,19 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
       codex("gpt-6-astra", "high"),
       antigravity("gemini-4-hydrogen", "xhigh"),
     ],
-    [
-      codex("gpt-6.2-sol", "high"),
-      antigravity("claude-opus-4-6-thinking", "high"),
-      claude("claude-sonnet-5-5", "high"),
-    ],
+    [antigravity("claude-opus-4-6-thinking", "high"), claude("claude-sonnet-5-5", "high")],
     [codex("gpt-6-luna", "high")],
   ],
   medium: [
     [
       claude("claude-opus-5-5", "medium"),
-      codex("gpt-6.2-sol", "medium"),
+      codex("gpt-6.2-astra", "medium"),
       antigravity("gemini-4-hydrogen", "high"),
     ],
     [
       fable("medium"),
       claude("claude-sonnet-5-5", "medium"),
-      codex("gpt-6.1-sol", "medium"),
+      codex("gpt-6-astra", "medium"),
       antigravity("claude-opus-4-6-thinking", "medium"),
       antigravity("claude-sonnet-4-6", "medium"),
     ],
@@ -332,7 +328,7 @@ function autoSwarmNote(level: AutoLevel): string {
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
 export const AUTO_SUPER_WORKER_LIMIT = 2;
 
-const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-sol or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
+const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-astra or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
 /**
  * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system
@@ -768,7 +764,7 @@ export function isAutoClaudeWorkerModel(model: string): boolean {
 }
 
 /** The strong workers a Super thread may use. Sonnet is one too: Super frees it from spare quota. */
-const SUPER_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6.2-sol", "gpt-6-luna"];
+const SUPER_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6.2-astra", "gpt-6-luna"];
 const SUPER_OPUS_MODEL = "claude-opus-5-5";
 /** A strong worker runs only on an account with this much of every window still left. */
 const SUPER_MAX_USED_PERCENT = 70;
