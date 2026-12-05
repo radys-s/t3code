@@ -331,6 +331,10 @@ export const AUTO_SUPER_WORKER_LIMIT = 2;
 
 const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-astra or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
+/** How every Auto orchestrator replies; it rides each task turn, next to the user's message. */
+export const AUTO_REPLY_NOTE =
+  "Reply format: anything you need from the user (a decision, a yes, an action only they can do) goes through your question tool as a card, never only in text; with no question tool, make it the first line, starting **You:**. The final text is at most 5 short lines: the result in one sentence, then up to 3 bullets. No section headings, logs, file lists or commit hashes unless the user asks for details.";
+
 /**
  * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system
  * prompt at session start and at each compaction, so what can change mid-thread rides on the turn.
@@ -346,6 +350,7 @@ export function autoStateNote(selection: ModelSelection | null | undefined): str
     `Auto level: ${level}.`,
     ...(switches.length > 0 ? switches : ["Auto workers: normal. Swarm and Super are off."]),
     "These Auto lines replace any earlier ones, including those in your system prompt.",
+    AUTO_REPLY_NOTE,
   ].join("\n\n");
 }
 
@@ -392,6 +397,7 @@ export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = f
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
     "Keep private code off free models. If an `auto` skill is installed, follow it.",
+    AUTO_REPLY_NOTE,
   ].join(" ");
 }
 

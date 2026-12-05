@@ -11,6 +11,7 @@ import {
   isAutoOrchestratorOnlyTarget,
   autoModelOptionDescriptors,
   autoStateNote,
+  AUTO_REPLY_NOTE,
   autoPickOptions,
   isSuperAutoSelection,
   pickSuperWorker,
@@ -1678,7 +1679,8 @@ describe("Auto switches", () => {
     expect(autoStateNote(both)).toContain("Auto workers: super.");
     expect(autoStateNote(route("high", "fix it"))).toBe(
       "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
-        "These Auto lines replace any earlier ones, including those in your system prompt.",
+        "These Auto lines replace any earlier ones, including those in your system prompt.\n\n" +
+        AUTO_REPLY_NOTE,
     );
     expect(
       autoStateNote({
@@ -1852,6 +1854,18 @@ describe("Auto switches", () => {
     expect(autoOrchestratorNote("medium")).toContain(
       "Give free workers every checkable public-code piece",
     );
+  });
+
+  it("tells every Auto orchestrator, on every turn, how to reply to the user", () => {
+    // A 585-word report buried its two asks (2026-12-05): asks go to a card, the text stays short.
+    expect(AUTO_REPLY_NOTE).toContain("question tool");
+    expect(AUTO_REPLY_NOTE).toContain("at most 5 short lines");
+    for (const level of ["low", "medium", "high"] as const) {
+      expect(autoStateNote(route(level, "fix it"))).toContain(AUTO_REPLY_NOTE);
+      for (const swarm of [false, true]) {
+        expect(autoOrchestratorNote(level, swarm, level === "high")).toContain(AUTO_REPLY_NOTE);
+      }
+    }
   });
 
   it("gives a pick of an Auto row the switches its thread runs with", () => {

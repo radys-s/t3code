@@ -609,3 +609,17 @@ worker. `check:changed` passes (2574 tests).
 the 1000 cap, the new limits and note, and the spread; `check:changed` passes (2576 tests).
 **Not covered by a test:** the per-model record in `OrchestratorMcpService`, a one-line call.
 **Next.** Rebuild and restart, then watch a day of OpenRouter use in the Limits tab.
+
+## 2026-12-05 — Every Auto turn carries the reply format
+
+- A 585-word report in another thread buried its two asks among "what changed / verified /
+  open" sections, after Tomáš had already asked for short replies. Rules in a long system
+  prompt drift; the per-turn Auto note sits next to the user's message on every turn.
+- `AUTO_REPLY_NOTE` rides both notes (Claude's `autoStateNote`, the other drivers'
+  `autoOrchestratorNote`): asks go through the question tool as a card (T3 flags the thread
+  "Needs your input"), or a first line starting **You:** without one; the text is at most
+  5 short lines with no headings, logs, file lists or hashes unless asked.
+
+**Proof.** The new test and the updated exact-note test fail without the note and pass
+with it; `check:changed` passes (2577 tests).
+**Next.** Rebuild and restart; watch whether threads keep to five lines.
