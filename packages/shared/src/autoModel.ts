@@ -1078,13 +1078,14 @@ export function resolveAutoModelSelection(
         .map((provider) => ({ provider, candidate, order })),
     );
 
-  // Below High, a Claude account with a Fable allowance is held back for High: its other models
-  // spend the weekly quota Fable runs on. It takes such work only when nothing else has room.
+  // Below High, a Claude account with Fable room is held back for High: its other models spend
+  // the weekly quota Fable runs on. It takes such work only when nothing else has room. Once Fable
+  // is spent until its reset, nothing is left to hold the account's quota for.
   const heldForFable = (option: AutoOption) =>
     level !== "high" &&
     option.provider.driver === "claudeAgent" &&
     !option.candidate.ownAllowance &&
-    hasOwnAllowance(option.provider, FABLE_MODEL);
+    open(option.provider, fable("high"));
   const hasRoom = (option: AutoOption) =>
     budgetRank(option.provider, option.candidate.model, input.now) < 2;
   const bestIn = (options: ReadonlyArray<AutoOption>) =>

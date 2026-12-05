@@ -419,6 +419,32 @@ describe("resolveAutoModelSelection", () => {
       });
     });
 
+    it("frees the Fable account for Medium once Fable is spent until its reset", () => {
+      const proA = withWeekly(claude("claudeAuto", 0), 40, inHours(100));
+      const medium = (
+        providers: ReadonlyArray<ServerProvider>,
+        blocked?: (instanceId: string, model: string, pool: string) => boolean,
+      ) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          providers,
+          now,
+          ...(blocked ? { blocked } : {}),
+        })?.selection;
+      // W is the furthest under its weekly pace, and nothing is left to hold it for.
+      expect(medium([proA, proB, withWindow(maxW, fableWindow(100))])).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+      // A bench after a Fable limit failure counts too: the usage report may not show it yet.
+      const fableBenched = (instanceId: string, model: string) =>
+        instanceId === "claudeAutoW" && model === "claude-fable-5-2";
+      expect(medium([proA, proB, maxW], fableBenched)).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+    });
+
     it("never routes Fable to a Pro account, which would bill it as credits", () => {
       const fableSpent = withWindow(maxW, fableWindow(100));
       for (const providers of [[proB], [proB, fableSpent]]) {
