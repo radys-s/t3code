@@ -1515,11 +1515,15 @@ describe("pickAutoWorker", () => {
       now,
       blocked: never,
     };
-    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 79 }) })).toEqual({
-      instanceId: "free",
-      model,
-    });
-    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 80 }) })).toEqual({
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 999 }) })).toEqual(
+      {
+        instanceId: "free",
+        model,
+      },
+    );
+    expect(
+      pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 1000 }) }),
+    ).toEqual({
       instanceId: "free",
       model: fallback,
     });
@@ -1538,6 +1542,30 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "free", model: openrouter });
   });
 
+  it("spreads a no-model OpenRouter pick to the model with fewer turns today, catalog order on a tie", () => {
+    const first = "openrouter/example/first:free";
+    const second = "openrouter/example/second:free";
+    const pick = (turns: Record<string, number>) =>
+      pickAutoWorker({
+        providers: [opencodeProvider("free", [first, second])],
+        driver: "opencode",
+        now,
+        // The same shared "openrouter" pool count for both; only the per-model counts differ.
+        turnsToday: turnsFrom({ "free|openrouter": 5, ...turns }),
+        blocked: never,
+      });
+    // The first model has more turns under its own key today, so the second goes first.
+    expect(pick({ [`free|${first}`]: 4, [`free|${second}`]: 1 })).toEqual({
+      instanceId: "free",
+      model: second,
+    });
+    // Equal per-model counts keep catalog order.
+    expect(pick({ [`free|${first}`]: 2, [`free|${second}`]: 2 })).toEqual({
+      instanceId: "free",
+      model: first,
+    });
+  });
+
   it("falls back to Zen free after OpenRouter allowance is exhausted when no model is requested", () => {
     const openrouter = "openrouter/example/model:free";
     expect(
@@ -1545,7 +1573,7 @@ describe("pickAutoWorker", () => {
         providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
         driver: "opencode",
         now,
-        turnsToday: turnsFrom({ "free|openrouter": 80 }),
+        turnsToday: turnsFrom({ "free|openrouter": 1000 }),
         blocked: never,
       }),
     ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
@@ -1611,7 +1639,7 @@ describe("pickAutoWorker", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
     expect(autoDailyCap("opencode", "opencode/big-pickle")).toBe(100);
-    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(80);
+    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(1000);
     expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
     expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
   });
@@ -1684,8 +1712,8 @@ describe("Auto switches", () => {
         (slug) => autoModelOptionDescriptors(slug)[0]?.description,
       ),
     ).toEqual([
-      "Up to 2 free workers at once. The lead still plans and reviews.",
-      "Up to 5 free workers at once. The lead still plans and reviews.",
+      "Up to 3 free workers at once. The lead still plans and reviews.",
+      "Up to 6 free workers at once. The lead still plans and reviews.",
       "Up to 10 free workers at once. The lead still plans and reviews.",
       "Many free workers at once. The lead still plans and reviews.",
     ]);
@@ -1807,21 +1835,23 @@ describe("Auto switches", () => {
     const workers = (level: "low" | "medium" | "high", swarm: boolean) =>
       /at most (\d+) at once/.exec(autoOrchestratorNote(level, swarm))?.[1];
     expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
-      "1",
       "2",
-      "3",
+      "4",
+      "6",
     ]);
     expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
-      "2",
-      "5",
+      "3",
+      "6",
       "10",
     ]);
     const note = autoOrchestratorNote("medium", true);
     expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
-    expect(note).toContain("Run up to 5 workers at once");
+    expect(note).toContain("Run up to 6 workers at once");
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
-    expect(autoOrchestratorNote("medium")).toContain("over about 15 lines");
+    expect(autoOrchestratorNote("medium")).toContain(
+      "Give free workers every checkable public-code piece",
+    );
   });
 
   it("gives a pick of an Auto row the switches its thread runs with", () => {

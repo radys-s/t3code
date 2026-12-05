@@ -183,8 +183,9 @@ function withoutAutoWindows(provider: ServerProvider): ServerProvider {
 export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
   gemini: 10,
   "third-party": 6,
-  // A funded OpenRouter account gets 1000 free requests a day; a worker turn makes about 12.
-  openrouter: 80,
+  // A funded OpenRouter account gets 1000 free requests a day. A turn makes at least one, so Auto
+  // never stops first: the account's own daily-limit error benches the pool until its reset.
+  openrouter: 1000,
 };
 
 /**
@@ -317,7 +318,7 @@ export function isSwarmAutoSelection(selection: ModelSelection | null | undefine
 
 /** Workers an Auto orchestrator may run at once; a swarm runs many more. */
 function autoWorkerLimit(level: AutoLevel, swarm = false): number {
-  return (swarm ? { low: 2, medium: 5, high: 10 } : { low: 1, medium: 2, high: 3 })[level];
+  return (swarm ? { low: 3, medium: 6, high: 10 } : { low: 2, medium: 4, high: 6 })[level];
 }
 
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
@@ -385,12 +386,7 @@ export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = f
     "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
     swarm
       ? autoSwarmNote(level)
-      : {
-          low: "Handle quick edits yourself and delegate checkable implementation over about 40 lines.",
-          medium:
-            "Delegate by default for checkable implementation over about 15 lines. Use a second worker for independent tests, investigation, or review when available.",
-          high: "For substantial new work, split it into up to three distinct briefs. Give workers every well-specified implementation slice, even small ones, and use spare capacity for independent tests or review.",
-        }[level],
+      : "Give free workers every checkable public-code piece and any reading or research that holds no private data; do quick edits yourself. Use spare workers for independent tests or review.",
     `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers or antigravity for private-code workers; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
     strong && level === "high"
       ? AUTO_SUPER_NOTE
@@ -919,15 +915,25 @@ export function pickAutoWorker(input: {
         .map((model) => {
           const pool = autoQuotaPool(driver, model);
           const left = workerRoom(provider, model, input.now, input.turnsToday);
-          const priority = isOpenRouterFreeModel(model) ? 1 : 0;
-          return { instanceId: provider.instanceId, model, pool, left, priority };
+          const openRouter = isOpenRouterFreeModel(model);
+          // OpenRouter's models share one daily pool but each has its own upstream rate limit, so
+          // parallel jobs spread over them: the least used today first.
+          const used = openRouter ? input.turnsToday(provider.instanceId, model) : 0;
+          return {
+            instanceId: provider.instanceId,
+            model,
+            pool,
+            left,
+            priority: openRouter ? 1 : 0,
+            used,
+          };
         }),
     )
     .filter(
       (c) =>
         c.left > 0 && !input.blocked(c.instanceId, c.pool) && !input.blocked(c.instanceId, c.model),
     )
-    .sort((a, b) => b.priority - a.priority || b.left - a.left);
+    .sort((a, b) => b.priority - a.priority || b.left - a.left || a.used - b.used);
   const preferred = candidates.find(
     (c) =>
       (wantedModel === undefined || c.model === wantedModel) &&

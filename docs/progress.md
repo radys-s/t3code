@@ -590,3 +590,22 @@ routes to Codex; a thread on Sol moves off it; Super accepts Astra and refuses S
 worker. `check:changed` passes (2574 tests).
 
 **Next.** Rebuild and restart so the live app stops routing to Sol.
+
+## 2026-12-05 — More OpenRouter workers, full daily allowance, spread over models
+
+- Tomáš asked for more OpenRouter subagents by default, simpler rules, and the full 1000 free
+  requests a day. The day had 0 OpenRouter worker turns, so the 80-turn cap was not what left
+  requests unused; orchestrators did not delegate.
+- Worker limits in the orchestrator notes: low 2, medium 4, high 6 (Swarm 3, 6, 10). One
+  delegation sentence replaces the per-level line thresholds: free workers get every
+  checkable public-code piece and any reading or research without private data.
+- `AUTO_DAILY_TURN_CAPS.openrouter` is 1000: a turn makes at least one request, so Auto never
+  stops before OpenRouter's own daily-limit error, which benches the pool until its reset.
+- Delegations to OpenRouter also record a turn under the model, and `pickAutoWorker` breaks
+  ties by the fewest turns today, so parallel jobs spread over the models and their separate
+  upstream rate limits instead of all landing on the first one.
+
+**Proof.** The router tests (updated by an OpenRouter worker, reviewed and re-run here) cover
+the 1000 cap, the new limits and note, and the spread; `check:changed` passes (2576 tests).
+**Not covered by a test:** the per-model record in `OrchestratorMcpService`, a one-line call.
+**Next.** Rebuild and restart, then watch a day of OpenRouter use in the Limits tab.

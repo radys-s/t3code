@@ -3410,11 +3410,12 @@ const make = Effect.gen(function* () {
             );
           }
           if (autoParent && !isRetryOfAcceptedDelegation && targetDriver !== undefined) {
-            recordAutoTurn(
-              target.modelSelection.instanceId,
-              autoQuotaPool(targetDriver, target.modelSelection.model),
-              DateTime.toEpochMillis(yield* DateTime.now),
-            );
+            const { instanceId, model } = target.modelSelection;
+            const pool = autoQuotaPool(targetDriver, model);
+            const at = DateTime.toEpochMillis(yield* DateTime.now);
+            recordAutoTurn(instanceId, pool, at);
+            // Per-model counts let pickAutoWorker spread parallel jobs over OpenRouter's models.
+            if (pool === "openrouter") recordAutoTurn(instanceId, model, at);
           }
           const taskId = taskEvent.event.payload.id;
           const childThreadId = taskEvent.event.payload.childThreadId;
