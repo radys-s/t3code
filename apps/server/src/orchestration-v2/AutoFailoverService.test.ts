@@ -20,6 +20,7 @@ import {
   isAutoCoolingDown,
   markAutoCooldown,
   recordAutoTurn,
+  recordAutoWorkerTurn,
   withAutoBudgetWindows,
 } from "./AutoCooldown.ts";
 import {
@@ -224,6 +225,19 @@ describe("AutoCooldown", () => {
     expect(autoTurnsToday("antigravity", "gemini-pro", now)).toBe(2);
     expect(autoTurnsToday("antigravity", "claude-4-6", now)).toBe(1);
     expect(autoTurnsToday("antigravity_2", "gemini-pro", now)).toBe(0);
+  });
+
+  it("counts an OpenRouter worker turn under the shared pool and under its model", () => {
+    clearAutoCooldowns();
+    const qwen = "openrouter/qwen/qwen3-coder:free";
+    recordAutoWorkerTurn("opencode", "opencode", qwen, now);
+    recordAutoWorkerTurn("opencode", "opencode", "openrouter/z-ai/glm-4.5-air:free", now);
+    expect(autoTurnsToday("opencode", "openrouter", now)).toBe(2);
+    expect(autoTurnsToday("opencode", qwen, now)).toBe(1);
+    // Other workers count once, under their pool only.
+    recordAutoWorkerTurn("antigravity", "antigravity", "gemini-4-hydrogen", now);
+    expect(autoTurnsToday("antigravity", "gemini", now)).toBe(1);
+    expect(autoTurnsToday("antigravity", "gemini-4-hydrogen", now)).toBe(0);
   });
 
   it("keeps cooldowns and turns across a server restart", () => {

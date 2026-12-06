@@ -104,6 +104,21 @@ export function recordAutoTurn(instanceId: string, pool: string, nowMs: number):
   save();
 }
 
+/**
+ * Records one Auto worker turn of `model` on `instanceId` under its quota pool. OpenRouter's models
+ * share one pool, so its turns also count per model: `pickAutoWorker` spreads parallel jobs by them.
+ */
+export function recordAutoWorkerTurn(
+  instanceId: string,
+  driver: string,
+  model: string,
+  nowMs: number,
+): void {
+  const pool = autoQuotaPool(driver, model);
+  recordAutoTurn(instanceId, pool, nowMs);
+  if (pool === "openrouter") recordAutoTurn(instanceId, model, nowMs);
+}
+
 /** Auto turns sent to `pool` of `instanceId` since local midnight. */
 export function autoTurnsToday(instanceId: string, pool: string, nowMs: number): number {
   const dayStart = localDayStartMs(nowMs);

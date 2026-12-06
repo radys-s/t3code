@@ -70,7 +70,6 @@ import {
 } from "@t3tools/contracts";
 import {
   AUTO_WORKER_DRIVERS,
-  autoQuotaPool,
   isAutoClaudeWorkerModel,
   isAutoOrchestratorOnlyTarget,
   AUTO_SUPER_WORKER_LIMIT,
@@ -107,7 +106,7 @@ import * as Stream from "effect/Stream";
 import {
   autoTurnsToday,
   isAutoCoolingDown,
-  recordAutoTurn,
+  recordAutoWorkerTurn,
 } from "../orchestration-v2/AutoCooldown.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -3411,11 +3410,8 @@ const make = Effect.gen(function* () {
           }
           if (autoParent && !isRetryOfAcceptedDelegation && targetDriver !== undefined) {
             const { instanceId, model } = target.modelSelection;
-            const pool = autoQuotaPool(targetDriver, model);
             const at = DateTime.toEpochMillis(yield* DateTime.now);
-            recordAutoTurn(instanceId, pool, at);
-            // Per-model counts let pickAutoWorker spread parallel jobs over OpenRouter's models.
-            if (pool === "openrouter") recordAutoTurn(instanceId, model, at);
+            recordAutoWorkerTurn(instanceId, targetDriver, model, at);
           }
           const taskId = taskEvent.event.payload.id;
           const childThreadId = taskEvent.event.payload.childThreadId;
