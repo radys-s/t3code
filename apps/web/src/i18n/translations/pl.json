@@ -10338,6 +10338,19 @@
   "71469d9788f25f92": "Kliknij, aby zachować pełną historię",
   "5ee0a4ddf93a60c6": "Zachowaj",
   "5f99025eb98f010d": "Skompaktuj",
+  "ecb327c99c4c504d": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Wiadomość dla Ciebie",
+        "few": [["count"], " wiadomości dla Ciebie"],
+        "many": [["count"], " wiadomości dla Ciebie"],
+        "other": [["count"], " wiadomości dla Ciebie"]
+      }
+    ]
+  ],
+  "8068c7a69e78a089": "Ukryj wiadomość",
   "10365074973908d6": "Wprowadzanie głosowe nie powiodło się",
   "0c9a4cf1a81a384e": ["Pobieranie modelu ", ["percent"], "%"],
   "b40f317a248dc666": "Nagrywanie",

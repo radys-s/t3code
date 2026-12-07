@@ -9236,6 +9236,17 @@
   "71469d9788f25f92": "Click to keep full history",
   "5ee0a4ddf93a60c6": "Keep",
   "5f99025eb98f010d": "Compact",
+  "ecb327c99c4c504d": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Message for you",
+        "other": [["count"], " messages for you"]
+      }
+    ]
+  ],
+  "8068c7a69e78a089": "Dismiss message",
   "10365074973908d6": "Voice input failed",
   "0c9a4cf1a81a384e": ["Downloading model ", ["percent"], "%"],
   "b40f317a248dc666": "Recording",

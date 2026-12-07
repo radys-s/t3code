@@ -9461,6 +9461,17 @@
   "71469d9788f25f92": "Cliquez pour garder tout l’historique",
   "5ee0a4ddf93a60c6": "Garder",
   "5f99025eb98f010d": "Compacter",
+  "ecb327c99c4c504d": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Message pour vous",
+        "other": [["count"], " messages pour vous"]
+      }
+    ]
+  ],
+  "8068c7a69e78a089": "Masquer le message",
   "10365074973908d6": "Échec de la saisie vocale",
   "0c9a4cf1a81a384e": ["Téléchargement du modèle ", ["percent"], " %"],
   "b40f317a248dc666": "Enregistrement",

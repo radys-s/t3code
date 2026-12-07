@@ -9480,6 +9480,17 @@
   "71469d9788f25f92": "Klicken, um den vollständigen Verlauf zu behalten",
   "5ee0a4ddf93a60c6": "Behalten",
   "5f99025eb98f010d": "Komprimieren",
+  "ecb327c99c4c504d": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Nachricht für dich",
+        "other": [["count"], " Nachrichten für dich"]
+      }
+    ]
+  ],
+  "8068c7a69e78a089": "Nachricht ausblenden",
   "10365074973908d6": "Spracheingabe fehlgeschlagen",
   "0c9a4cf1a81a384e": ["Modell wird heruntergeladen ", ["percent"], " %"],
   "b40f317a248dc666": "Aufnahme",

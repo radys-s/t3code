@@ -9391,6 +9391,17 @@
   "71469d9788f25f92": "Clic para conservar todo el historial",
   "5ee0a4ddf93a60c6": "Conservar",
   "5f99025eb98f010d": "Compactar",
+  "ecb327c99c4c504d": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Mensaje para ti",
+        "other": [["count"], " mensajes para ti"]
+      }
+    ]
+  ],
+  "8068c7a69e78a089": "Descartar mensaje",
   "10365074973908d6": "Falló la entrada de voz",
   "0c9a4cf1a81a384e": ["Descargando el modelo ", ["percent"], " %"],
   "b40f317a248dc666": "Grabando",

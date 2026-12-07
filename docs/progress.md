@@ -640,3 +640,24 @@ window, which on a Pro plan fills five times faster. On 2026-12-07 B stood at 95
 **Proof.** The new routing test sends the 2026-12-07 numbers to B without the plan size and
 to W with it, and fails with the scaling removed; tier parsing and the merge are covered.
 **Next.** Rebuild and restart; watch new Claude turns land on W.
+
+## 2026-12-07 — Messages for you stay pinned above the composer
+
+**What and why.** Tomáš opened a long NextApp turn and had to hunt for what he had to do:
+the agent had answered him mid-turn with `send_to_user` (a Slack DM draft for his boss),
+then kept working, and its work rows pushed the message out of view. Rules already said
+actions go in a question card, but a card stops the turn, so agents reach for
+`send_to_user` instead. The fix makes that tool's output impossible to lose rather than
+adding another rule.
+
+- Every `send_to_user` message since the user last wrote shows as a "Message for you"
+  card above the composer, built from the `ComposerBanner` slots. It leaves when the user
+  writes or dismisses it; a dismissal lasts the session and only newer messages bring the
+  card back. The message also stays in the timeline.
+- Web and desktop. The mobile app is unchanged.
+
+**Proof.** Unit tests cover the scan, dismissal and titles. In a dev server a free model
+called the real `send_to_user`; the card rendered at 1280 and 390 px and dismissing it
+removed it while the timeline row stayed.
+**Next.** Watch whether long turns still bury anything the card does not cover, such as
+questions an agent writes in narration instead of a card.

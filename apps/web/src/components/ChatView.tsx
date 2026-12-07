@@ -64,6 +64,11 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+import {
+  sentMessagesBannerItem,
+  unansweredSentMessages,
+  useDismissedSentMessages,
+} from "./chat/ComposerSentMessages";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import { cancelHeldComposerSend, useComposerSendHeld } from "./chat/preparingComposerImages";
@@ -2861,8 +2866,18 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const dismissedSentMessages = useDismissedSentMessages();
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const sentMessagesItem = sentMessagesBannerItem(
+      {
+        messages: unansweredSentMessages(timelineEntries, dismissedSentMessages),
+        cwd: gitCwd ?? undefined,
+        threadRef: displayedThreadRef ?? undefined,
+      },
+      messages,
+    );
+    const sentMessageItems = sentMessagesItem === null ? [] : [sentMessagesItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -2933,6 +2948,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...sentMessageItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -2946,6 +2962,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...sentMessageItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
