@@ -11,6 +11,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpFailure,
   type OrchestratorMcpListScheduledTasksInput,
   type Project,
   OrchestratorMcpTarget,
@@ -3742,7 +3743,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("an Auto thread whose project switches opencode off is told so", () =>
+  it.effect("an Auto thread whose project switches opencode off is told so unless it retries", () =>
     Effect.gen(function* () {
       const opencodeId = ProviderInstanceId.make("opencode");
       const opencodeModels = [
@@ -3758,26 +3759,28 @@ describe("OrchestratorMcpService provider resolution", () => {
         },
       };
       const layerSettings = ServerSettings.layerTest(switches);
-      const refusals = yield* Effect.gen(function* () {
+      const acceptedRequestId = "delegate-auto-opencode-off-accepted";
+      const failures = yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const refuse = (target: OrchestratorMcpTarget) =>
+        const delegate = (target: OrchestratorMcpTarget, clientRequestId: string) =>
           service
             .delegateTask(scope, {
               task: "Write the tests.",
               target,
               mode: "async",
-              clientRequestId: `delegate-auto-opencode-off-${target.environmentId ?? "local"}`,
+              clientRequestId,
             })
             .pipe(Effect.flip);
-        const opencode = ProviderDriverKind.make("opencode");
+        const peerTarget = {
+          environmentId: EnvironmentId.make("environment:mcp-auto-off-peer"),
+          driverKind: ProviderDriverKind.make("opencode"),
+          model: "opencode/deepseek-v4.1-flash-free",
+        };
         return [
-          yield* refuse({ driverKind: opencode }),
+          yield* delegate({ driverKind: ProviderDriverKind.make("opencode") }, "local"),
           // The project's work stays off opencode on a linked machine too.
-          yield* refuse({
-            environmentId: EnvironmentId.make("environment:mcp-auto-off-peer"),
-            driverKind: opencode,
-            model: "opencode/deepseek-v4.1-flash-free",
-          }),
+          yield* delegate(peerTarget, "peer"),
+          yield* delegate(peerTarget, acceptedRequestId),
         ];
       }).pipe(
         Effect.provide(
@@ -3787,7 +3790,14 @@ describe("OrchestratorMcpService provider resolution", () => {
                 NodeServices.layer,
                 NodeCrypto.layer,
                 Layer.mock(ThreadManagementService.ThreadManagementService)({
-                  hasReceipt: () => Effect.succeed(false),
+                  hasReceipt: (commandId) =>
+                    Effect.succeed(
+                      commandId ===
+                        RemoteDelegation.remoteDelegateCommandId(
+                          scope.requestNamespace,
+                          acceptedRequestId,
+                        ),
+                    ),
                   getThreadRecords: () =>
                     Effect.succeed(
                       parentProjection([], {
@@ -3820,7 +3830,15 @@ describe("OrchestratorMcpService provider resolution", () => {
                 adapterRegistryLayer([codexInstanceId, opencodeId]),
                 Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
                 Layer.mock(SecretRequests.SecretRequests)({}),
-                Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({
+                  delegate: () =>
+                    Effect.fail(
+                      new OrchestratorMcpFailure({
+                        code: "orchestration_error",
+                        message: "Reached the linked machine.",
+                      }),
+                    ),
+                }),
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
               ),
             ),
@@ -3829,13 +3847,16 @@ describe("OrchestratorMcpService provider resolution", () => {
         ),
       );
 
-      for (const refusal of refusals) {
-        assert.equal(refusal.code, "provider_unavailable");
+      const [local, peer, retry] = failures;
+      for (const refusal of [local, peer]) {
+        assert.equal(refusal?.code, "provider_unavailable");
         assert.equal(
-          refusal.message,
+          refusal?.message,
           "No opencode worker is enabled in this project. Do the piece yourself.",
         );
       }
+      // A retry of a task the linked machine already accepted gets that task back.
+      assert.equal(retry?.message, "Reached the linked machine.");
     }),
   );
 

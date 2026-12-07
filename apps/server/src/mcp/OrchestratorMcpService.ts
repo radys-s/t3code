@@ -3186,7 +3186,13 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         const caller = yield* loadCallerRecords(scope.thread.threadId, []);
-        if (isAutoModelSelection(caller.thread.modelSelection)) {
+        // A retry of a task already recorded gets that task back, as a retry here does.
+        const isRetryOfAcceptedDelegation =
+          input.clientRequestId !== undefined &&
+          (yield* threadManagement.hasReceipt(
+            RemoteDelegation.remoteDelegateCommandId(scope.requestNamespace, input.clientRequestId),
+          ));
+        if (isAutoModelSelection(caller.thread.modelSelection) && !isRetryOfAcceptedDelegation) {
           const superParent = isSuperAutoSelection(caller.thread.modelSelection);
           const { driverKind, model } = input.target;
           // The peer owns its provider list, so the worker rules can only judge what is named.
