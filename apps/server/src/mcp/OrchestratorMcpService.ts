@@ -72,10 +72,13 @@ import {
   AUTO_WORKER_DRIVERS,
   isAutoClaudeWorkerModel,
   isAutoOrchestratorOnlyTarget,
+  isAutoWorkerModelAllowed,
   AUTO_SUPER_WORKER_LIMIT,
   isAutoModelSelection,
   isAutoStrongWorker,
   isSuperAutoSelection,
+  isSwarmAutoSelection,
+  NO_TRAINING_FREE_MODELS,
   pickAutoWorker,
   pickSuperWorker,
   superWorkerHasRoom,
@@ -1787,7 +1790,7 @@ const make = Effect.gen(function* () {
    * Opus and Fable targets pass through so the refusal below names the fix.
    */
   const AUTO_ORCHESTRATOR_REFUSAL =
-    "Auto threads keep Codex and Claude models as orchestrators. Delegate to a worker: opencode free models for public code, antigravity gemini-4-hydrogen for private code. Claude Sonnet, Haiku and Opus and Codex GPT work only with the Super switch on, at Auto High; Fable never does. If no worker can do it, do the piece yourself.";
+    "Auto threads keep Codex and Claude models as orchestrators. Delegate to a worker: opencode free models or antigravity gemini-4-hydrogen; the auto skill says which code each may get. Claude Sonnet, Haiku and Opus and Codex GPT work only with the Super switch on, at Auto High; Fable never does. If no worker can do it, do the piece yourself.";
 
   /**
    * A Super thread's strong worker: the account with quota to spare, or nothing when none has
@@ -1891,26 +1894,24 @@ const make = Effect.gen(function* () {
     const healthy: Array<ServerProvider> = [];
     // One failed check after a ready one is often transient: dispatch re-probes it before refusing.
     const retained: Array<ServerProvider> = [];
+    const enabledDrivers = new Set<string>();
     for (const provider of providers) {
-      if (!AUTO_WORKER_DRIVERS.has(provider.driver)) continue;
-      const hasAdapter = adapterIds.has(provider.instanceId);
-      const candidates =
-        providerConstraints(provider, hasAdapter).length === 0
-          ? healthy
-          : provider.modelsRetained === true && hasAdapter
-            ? retained
-            : undefined;
       if (
-        candidates !== undefined &&
-        (yield* threadManagement.isProviderInstanceEnabledForProject({
+        !AUTO_WORKER_DRIVERS.has(provider.driver) ||
+        !(yield* threadManagement.isProviderInstanceEnabledForProject({
           projectId,
           instanceId: provider.instanceId,
         }))
       ) {
-        candidates.push(provider);
+        continue;
       }
+      enabledDrivers.add(provider.driver);
+      const hasAdapter = adapterIds.has(provider.instanceId);
+      if (providerConstraints(provider, hasAdapter).length === 0) healthy.push(provider);
+      else if (provider.modelsRetained === true && hasAdapter) retained.push(provider);
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const swarm = isSwarmAutoSelection(parent.thread.modelSelection);
     const pickFrom = (
       candidates: ReadonlyArray<ServerProvider>,
       pickDriver: string,
@@ -1920,6 +1921,7 @@ const make = Effect.gen(function* () {
         providers: candidates,
         driver: pickDriver,
         requested,
+        swarm,
         now,
         turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
         blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
@@ -1937,7 +1939,9 @@ const make = Effect.gen(function* () {
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",
-        "Every Auto worker is out of today's budget or at a limit. Do the piece yourself.",
+        enabledDrivers.has(driver)
+          ? "Every Auto worker is out of today's budget or at a limit. Do the piece yourself."
+          : `No ${driver} worker is enabled in this project. Do the piece yourself.`,
       );
     }
     const { driverKind: _driverKind, ...rest } = target ?? {};
@@ -3194,6 +3198,33 @@ const make = Effect.gen(function* () {
           }
           if (isAutoOrchestratorOnlyTarget(driverKind, model, superParent)) {
             return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);
+          }
+          if (
+            !isAutoWorkerModelAllowed(
+              driverKind,
+              model,
+              isSwarmAutoSelection(caller.thread.modelSelection),
+            )
+          ) {
+            return yield* failure(
+              "invalid_request",
+              `Outside a swarm, an Auto thread's opencode workers run only free models that do not train on inputs: ${[...NO_TRAINING_FREE_MODELS].join(", ")}.`,
+            );
+          }
+          const local = (yield* loadProviders).filter((provider) => provider.driver === driverKind);
+          let enabledHere = local.length === 0;
+          for (const provider of local) {
+            enabledHere ||= yield* threadManagement.isProviderInstanceEnabledForProject({
+              projectId: caller.thread.projectId,
+              instanceId: provider.instanceId,
+            });
+          }
+          // A project that switches a worker driver off keeps its work off that driver anywhere.
+          if (!enabledHere) {
+            return yield* failure(
+              "provider_unavailable",
+              `No ${driverKind} worker is enabled in this project. Do the piece yourself.`,
+            );
           }
         }
         // The task's child runs as an ordinary thread there; this thread keeps the task.

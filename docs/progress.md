@@ -661,3 +661,36 @@ called the real `send_to_user`; the card rendered at 1280 and 390 px and dismiss
 removed it while the timeline row stayed.
 **Next.** Watch whether long turns still bury anything the card does not cover, such as
 questions an agent writes in narration instead of a card.
+
+## 2026-12-07 — Free workers default to models that do not train on inputs
+
+**What and why.** Tomáš wanted more workers by default, the daily free quota used up every
+day, and a way to keep free models out of work and commercial projects. Workers were few
+because the rules kept private code off free models, and Hydrogen, the private-code worker,
+gives only about nine turns a week. T3 now enforces the privacy line itself, so the rules
+can let free workers take private code.
+
+- Every OpenCode server T3 starts asks OpenRouter for `data_collection: deny`, merged under
+  the instance's own `OPENCODE_CONFIG_CONTENT` (an explicit value there still wins).
+  Measured through `opencode serve` 2.4.5: an impossible provider filter set this way was
+  rejected by OpenRouter, and the free router still answered with the deny. `opencode run`
+  ignores the variable, so only a real server request proves it.
+- A normal Auto thread's workers use only free models that do not train on inputs: five
+  Zen models by Zen's published policy, plus OpenRouter's free router, Flint v1.1 and
+  Toolcall, the free models that still serve under the deny. A named model outside the list
+  is swapped for one on it; a linked machine, where T3 cannot swap, refuses it. Swarm adds
+  Zen's other free models; OpenRouter's other free models have no endpoint under the deny,
+  so no mode uses them.
+- `t3_project_update` takes `providerInstances` to switch an instance on or off for one
+  project (null follows the environment), and project tools show the switches. An Auto
+  worker request for a driver the project switches off now says so instead of reporting
+  an empty budget, and the switch also keeps that project's work off the driver on linked
+  machines.
+- The Auto notes no longer state the public/private split; they defer to the `auto` skill,
+  whose new text installs only after the work projects are switched off.
+
+**Proof.** Unit tests for the picker in both modes, the config merge (including the spawned
+server's environment) and the project switches; the server tests for Auto workers.
+**Next.** Restart, switch OpenCode off for NextApp, CanSmallModelsModel, overview dashboard
+and School AI Server, then install the new `auto` skill text and watch the daily OpenRouter
+count.

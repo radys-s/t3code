@@ -23,6 +23,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  resolveProjectProviderInstanceEnabled,
   RunId,
   ThreadId,
   type OrchestrationV2ServerCommand,
@@ -3315,6 +3316,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   it.effect("an Auto thread gives Claude worker tasks only with Super on", () =>
     Effect.gen(function* () {
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const antigravityInstanceId = ProviderInstanceId.make("antigravity");
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const autoSelection = {
         instanceId: codexInstanceId,
@@ -3393,8 +3395,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                       model: "gpt-5.4",
                     }),
                     claudeAtWeekly(claudeWeeklyUsed),
+                    providerSnapshot({
+                      instanceId: antigravityInstanceId,
+                      driver: ProviderDriverKind.make("antigravity"),
+                      model: "gemini-4-hydrogen",
+                    }),
                   ]),
-                  adapterRegistryLayer([codexInstanceId, claudeInstanceId]),
+                  adapterRegistryLayer([codexInstanceId, claudeInstanceId, antigravityInstanceId]),
                   Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
                   Layer.mock(SecretRequests.SecretRequests)({}),
                   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -3410,6 +3417,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       const opus = { providerInstanceId: claudeInstanceId, model: "claude-opus-5-5" };
       const haiku = { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" };
       clearAutoCooldowns();
+      // The free Antigravity pool has spent its daily budget.
+      for (let i = 0; i < 10; i++) recordAutoTurn(antigravityInstanceId, "gemini", nowMs);
 
       assert.include(failureText(yield* delegateFrom(autoSelection, opus)), refusal);
       assert.include(
@@ -3449,6 +3458,17 @@ describe("OrchestratorMcpService provider resolution", () => {
       assert.include(
         failureText(yield* delegateFrom(autoSelection, { ...peer, model: "claude-haiku-5-5" })),
         "pass both target.driverKind and target.model",
+      );
+      const opencodeDriver = ProviderDriverKind.make("opencode");
+      assert.include(
+        failureText(
+          yield* delegateFrom(autoSelection, {
+            ...peer,
+            driverKind: opencodeDriver,
+            model: "opencode/big-pickle",
+          }),
+        ),
+        "free models that do not train on inputs",
       );
 
       // Super opens the strong workers: at High only, never Fable, on an account with quota to spare.
@@ -3509,14 +3529,17 @@ describe("OrchestratorMcpService provider resolution", () => {
       const antigravityId = ProviderInstanceId.make("antigravity");
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       clearAutoCooldowns();
-      for (let i = 0; i < 100; i++) recordAutoTurn("opencode", "opencode/big-pickle", nowMs);
+      for (let i = 0; i < 100; i++)
+        recordAutoTurn("opencode", "opencode/deepseek-v4.1-flash-free", nowMs);
       const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
-      const freeModels = ["opencode/big-pickle", "opencode/beam-free"].map((slug) => ({
-        slug,
-        name: slug,
-        isCustom: false,
-        capabilities: null,
-      }));
+      const freeModels = ["opencode/deepseek-v4.1-flash-free", "opencode/mimo-v2.6-flash-free"].map(
+        (slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        }),
+      );
       const delegate = (target: OrchestratorMcpTarget | undefined) =>
         Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -3569,7 +3592,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       ...providerSnapshot({
                         instanceId: erroredId,
                         driver: ProviderDriverKind.make("opencode"),
-                        model: "openrouter/example/model:free",
+                        model: "openrouter/recursive/flint-v1.1:free",
                       }),
                       status: "error",
                     },
@@ -3590,14 +3613,17 @@ describe("OrchestratorMcpService provider resolution", () => {
           ),
         );
 
-      yield* delegate({ providerInstanceId: opencodeId, model: "opencode/big-pickle" });
+      yield* delegate({
+        providerInstanceId: opencodeId,
+        model: "opencode/deepseek-v4.1-flash-free",
+      });
       yield* delegate({
         driverKind: ProviderDriverKind.make("opencode"),
-        model: "opencode/big-pickle",
+        model: "opencode/deepseek-v4.1-flash-free",
       });
       yield* delegate({
         providerInstanceId: erroredId,
-        model: "openrouter/example/model:free",
+        model: "openrouter/recursive/flint-v1.1:free",
       });
       const mismatch = yield* delegate({
         providerInstanceId: opencodeId,
@@ -3607,7 +3633,12 @@ describe("OrchestratorMcpService provider resolution", () => {
       clearAutoCooldowns();
       assert.deepEqual(
         dispatched.map((command) => command.modelSelection?.model),
-        ["opencode/beam-free", "opencode/beam-free", "opencode/beam-free", "gemini-4-hydrogen"],
+        [
+          "opencode/mimo-v2.6-flash-free",
+          "opencode/mimo-v2.6-flash-free",
+          "opencode/mimo-v2.6-flash-free",
+          "gemini-4-hydrogen",
+        ],
       );
       assert.isTrue(Exit.isFailure(mismatch));
       if (Exit.isFailure(mismatch)) {
@@ -3631,7 +3662,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const ready = providerSnapshot({
         instanceId: opencodeId,
         driver: ProviderDriverKind.make("opencode"),
-        model: "opencode/big-pickle",
+        model: "opencode/deepseek-v4.1-flash-free",
       });
       const delegate = (opencode: ServerProvider) =>
         Effect.gen(function* () {
@@ -3641,7 +3672,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               task: "Write the tests.",
               target: {
                 driverKind: ProviderDriverKind.make("opencode"),
-                model: "opencode/big-pickle",
+                model: "opencode/deepseek-v4.1-flash-free",
               },
               mode: "async",
               clientRequestId: `delegate-auto-reprobe-${calls++}`,
@@ -3702,11 +3733,108 @@ describe("OrchestratorMcpService provider resolution", () => {
       assert.deepEqual(refreshed, [opencodeId]);
       assert.deepEqual(
         dispatched.map((command) => command.modelSelection?.model),
-        ["opencode/big-pickle"],
+        ["opencode/deepseek-v4.1-flash-free"],
       );
       assert.isTrue(Exit.isFailure(refused));
       if (Exit.isFailure(refused)) {
         assert.include(Cause.pretty(refused.cause), "Every Auto worker is out");
+      }
+    }),
+  );
+
+  it.effect("an Auto thread whose project switches opencode off is told so", () =>
+    Effect.gen(function* () {
+      const opencodeId = ProviderInstanceId.make("opencode");
+      const opencodeModels = [
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/mimo-v2.6-flash-free",
+      ].map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null }));
+      const switches = {
+        providerInstances: {
+          [opencodeId]: { driver: ProviderDriverKind.make("opencode"), enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [opencodeId]: { enabled: false } } },
+        },
+      };
+      const layerSettings = ServerSettings.layerTest(switches);
+      const refusals = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refuse = (target: OrchestratorMcpTarget) =>
+          service
+            .delegateTask(scope, {
+              task: "Write the tests.",
+              target,
+              mode: "async",
+              clientRequestId: `delegate-auto-opencode-off-${target.environmentId ?? "local"}`,
+            })
+            .pipe(Effect.flip);
+        const opencode = ProviderDriverKind.make("opencode");
+        return [
+          yield* refuse({ driverKind: opencode }),
+          // The project's work stays off opencode on a linked machine too.
+          yield* refuse({
+            environmentId: EnvironmentId.make("environment:mcp-auto-off-peer"),
+            driverKind: opencode,
+            model: "opencode/deepseek-v4.1-flash-free",
+          }),
+        ];
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: () =>
+                    Effect.succeed(
+                      parentProjection([], {
+                        instanceId: codexInstanceId,
+                        model: "gpt-5.4",
+                        options: [{ id: "auto", value: "medium" }],
+                      }),
+                    ),
+                  isProviderInstanceEnabledForProject: ({ projectId, instanceId }) =>
+                    Effect.succeed(
+                      resolveProjectProviderInstanceEnabled(switches, projectId, instanceId),
+                    ),
+                  dispatch: () => Effect.die("A refused delegation must not dispatch."),
+                }),
+                layerSettings,
+                providerRegistryLayer([
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                  {
+                    ...providerSnapshot({
+                      instanceId: opencodeId,
+                      driver: ProviderDriverKind.make("opencode"),
+                    }),
+                    models: opencodeModels,
+                  },
+                ]),
+                adapterRegistryLayer([codexInstanceId, opencodeId]),
+                Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              ),
+            ),
+            Layer.provideMerge(layerSettings),
+          ),
+        ),
+      );
+
+      for (const refusal of refusals) {
+        assert.equal(refusal.code, "provider_unavailable");
+        assert.equal(
+          refusal.message,
+          "No opencode worker is enabled in this project. Do the piece yourself.",
+        );
       }
     }),
   );

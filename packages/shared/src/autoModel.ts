@@ -112,7 +112,7 @@ export function autoQuotaPool(driver: string, model: string): string {
   // Claude has one-model weekly windows (`seven_day_<model>`); a "*" bench still covers the account.
   if (driver === "claudeAgent") return model;
   if (driver === "opencode") {
-    if (/^openrouter\/.*:free$/.test(model)) return "openrouter";
+    if (isOpenRouterFreeModel(model)) return "openrouter";
     return isOpencodeFreeModel(model) ? model : "*";
   }
   if (driver !== "antigravity") return "*";
@@ -194,9 +194,28 @@ export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
  */
 const OPENCODE_FREE_DAILY_TURNS = 100;
 
+/** OpenRouter's router: it serves a request from one of its free models. */
+const OPENROUTER_FREE_ROUTER = "openrouter/openrouter/free";
+
 function isOpenRouterFreeModel(model: string): boolean {
-  return /^openrouter\/.*:free$/.test(model);
+  return /^openrouter\/.*:free$/.test(model) || model === OPENROUTER_FREE_ROUTER;
 }
+
+/**
+ * The free models a normal Auto thread's workers use: none trains on what it is sent. Zen states
+ * each free model's data policy. T3 starts OpenCode with OpenRouter's data collection denied, and
+ * these are OpenRouter's free models that still serve under it (checked 2026-12-07).
+ */
+export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
+  "opencode/deepseek-v4.1-flash-free",
+  "opencode/hy4-flash-free",
+  "opencode/mimo-v2.6-flash-free",
+  "opencode/subq-savant-1.4-free",
+  "opencode/tinsel-alpha-free",
+  OPENROUTER_FREE_ROUTER,
+  "openrouter/recursive/flint-v1.1:free",
+  "openrouter/scaledown/toolcall:free",
+]);
 
 function isOpencodeFreeModel(model: string): boolean {
   // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
@@ -323,7 +342,7 @@ function autoWorkerLimit(level: AutoLevel, swarm = false): number {
 
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
-  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models: OpenCode free and OpenRouter free models for public code, Hydrogen for private code. Run up to ${autoWorkerLimit(level, true)} workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.`;
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.`;
 }
 
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
@@ -391,12 +410,12 @@ export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = f
     "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
     swarm
       ? autoSwarmNote(level)
-      : "Give free workers every checkable public-code piece and any reading or research that holds no private data; do quick edits yourself. Use spare workers for independent tests or review.",
-    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for public-code workers or antigravity for private-code workers; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
+      : "Give free workers every checkable piece the auto skill allows them and any reading or research; do quick edits yourself. Use spare workers for independent tests or review.",
+    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for free workers or antigravity for Hydrogen; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
     strong && level === "high"
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
-    "Keep private code off free models. If an `auto` skill is installed, follow it.",
+    "If an `auto` skill is installed, follow it; without one, keep private code off free models.",
     AUTO_REPLY_NOTE,
   ].join(" ");
 }
@@ -851,8 +870,28 @@ export function pickSuperWorker(input: {
   return best ? { instanceId: best.provider.instanceId, model: input.model } : null;
 }
 
-function isWorkerModel(driver: string, slug: string, wantedModel: string | undefined): boolean {
-  if (driver === "opencode") return isOpencodeFreeModel(slug);
+/** Whether an Auto thread's worker may run `model`: on OpenCode only the free models its mode allows. */
+export function isAutoWorkerModelAllowed(
+  driver: string | undefined,
+  model: string,
+  swarm: boolean,
+): boolean {
+  return driver !== "opencode" || isWorkerModel(driver, model, undefined, swarm);
+}
+
+function isWorkerModel(
+  driver: string,
+  slug: string,
+  wantedModel: string | undefined,
+  swarm: boolean,
+): boolean {
+  if (driver === "opencode") {
+    // A swarm adds Zen's free models that train on inputs. OpenRouter's have no endpoint left.
+    return (
+      NO_TRAINING_FREE_MODELS.has(slug) ||
+      (swarm && isOpencodeFreeModel(slug) && !isOpenRouterFreeModel(slug))
+    );
+  }
   if (driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);
   return slug === (wantedModel ?? PRIVATE_WORKER_MODEL);
 }
@@ -901,6 +940,8 @@ export function pickAutoWorker(input: {
   /** The worker driver to pick from; defaults to the requested instance's, else Antigravity. */
   readonly driver?: string;
   readonly requested?: { readonly instanceId?: string; readonly model?: string };
+  /** A swarm thread's workers may also use free models that train on inputs. */
+  readonly swarm?: boolean;
   readonly now: number;
   readonly turnsToday: (instanceId: string, pool: string) => number;
   readonly blocked: (instanceId: string, pool: string) => boolean;
@@ -923,7 +964,9 @@ export function pickAutoWorker(input: {
       provider.models
         .map((model) => model.slug)
         .filter(
-          (slug) => isWorkerModel(driver, slug, wantedModel) && usable(provider, slug, input.now),
+          (slug) =>
+            isWorkerModel(driver, slug, wantedModel, input.swarm === true) &&
+            usable(provider, slug, input.now),
         )
         .map((model) => {
           const pool = autoQuotaPool(driver, model);

@@ -896,13 +896,13 @@ describe("resolveAutoModelSelection", () => {
     }
 
     const codex = other("codex", "codex", "gpt-6-luna", "reasoningEffort");
-    const free = other("free", "opencode", "opencode/beam-free", "variant");
+    const free = other("free", "opencode", "opencode/hy4-flash-free", "variant");
     const codexWithRoom = { ...codex, usageLimits: claude("fixture", 15).usageLimits };
     expect(
       resolveAutoModelSelection({
         selection: auto("medium"),
         providers: [free, codexWithRoom],
-        current: { instanceId: free.instanceId, model: "opencode/beam-free" },
+        current: { instanceId: free.instanceId, model: "opencode/hy4-flash-free" },
         now,
       })?.selection.instanceId,
     ).toBe("codex");
@@ -924,7 +924,7 @@ describe("resolveAutoModelSelection", () => {
         usageLimits: undefined,
       }) as unknown as ServerProvider;
     const workers = [
-      worker("free", "opencode", "opencode/big-pickle"),
+      worker("free", "opencode", "opencode/mimo-v2.6-flash-free"),
       worker("deepseek", "opencode", "opencode/deepseek-v4.1-flash-free"),
       worker("grok", "grok", "grok-4.7"),
       worker("agyFlash", "antigravity", "gemini-3.8-flash"),
@@ -1388,57 +1388,60 @@ describe("pickAutoWorker", () => {
 
   it("returns a named opencode model that still has budget", () => {
     const providers = [
-      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+      opencodeProvider("free", [
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/deepseek-v4.1-flash-free",
+      ]),
     ];
     // The other model is less used, but the named one has room, so the pick stays as named.
     expect(
       pickAutoWorker({
         providers,
-        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        requested: { instanceId: "free", model: "opencode/mimo-v2.6-flash-free" },
         now,
         turnsToday: turnsFrom({
-          "free|opencode/big-pickle": 20,
+          "free|opencode/mimo-v2.6-flash-free": 20,
           "free|opencode/deepseek-v4.1-flash-free": 0,
         }),
         blocked: never,
       }),
-    ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
+    ).toEqual({ instanceId: "free", model: "opencode/mimo-v2.6-flash-free" });
   });
 
   it("moves a named opencode model at its daily cap to the model with the most budget left", () => {
     const providers = [
       opencodeProvider("free", [
-        "opencode/big-pickle",
+        "opencode/mimo-v2.6-flash-free",
         "opencode/deepseek-v4.1-flash-free",
-        "opencode/beam-free",
+        "opencode/hy4-flash-free",
       ]),
     ];
     expect(
       pickAutoWorker({
         providers,
-        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        requested: { instanceId: "free", model: "opencode/mimo-v2.6-flash-free" },
         now,
         turnsToday: turnsFrom({
-          "free|opencode/big-pickle": 100,
+          "free|opencode/mimo-v2.6-flash-free": 100,
           "free|opencode/deepseek-v4.1-flash-free": 40,
-          "free|opencode/beam-free": 10,
+          "free|opencode/hy4-flash-free": 10,
         }),
         blocked: never,
       }),
-    ).toEqual({ instanceId: "free", model: "opencode/beam-free" });
+    ).toEqual({ instanceId: "free", model: "opencode/hy4-flash-free" });
   });
 
   it("moves off a named opencode model that is blocked", () => {
     const providers = [
-      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+      opencodeProvider("free", ["opencode/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]),
     ];
     expect(
       pickAutoWorker({
         providers,
-        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        requested: { instanceId: "free", model: "opencode/hy4-flash-free" },
         now,
         turnsToday: turnsFrom({}),
-        blocked: (instanceId, pool) => instanceId === "free" && pool === "opencode/big-pickle",
+        blocked: (instanceId, pool) => instanceId === "free" && pool === "opencode/hy4-flash-free",
       }),
     ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
   });
@@ -1456,19 +1459,19 @@ describe("pickAutoWorker", () => {
   });
 
   it("balances a model-only target across instances running that model", () => {
-    const model = "opencode/big-pickle";
+    const model = "opencode/deepseek-v4.1-flash-free";
     expect(
       pickAutoWorker({
         providers: [
-          opencodeProvider("first", [model, "opencode/beam-free"]),
+          opencodeProvider("first", [model, "opencode/hy4-flash-free"]),
           opencodeProvider("second", [model]),
         ],
         driver: "opencode",
         requested: { model },
         now,
         turnsToday: turnsFrom({
-          "first|opencode/big-pickle": 90,
-          "second|opencode/big-pickle": 20,
+          "first|opencode/deepseek-v4.1-flash-free": 90,
+          "second|opencode/deepseek-v4.1-flash-free": 20,
         }),
         blocked: never,
       }),
@@ -1479,19 +1482,28 @@ describe("pickAutoWorker", () => {
     expect(
       pickAutoWorker({
         providers: [
-          opencodeProvider("first", ["opencode/big-pickle", "opencode/beam-free"]),
-          opencodeProvider("second", ["opencode/big-pickle"]),
+          opencodeProvider("first", [
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
+          ]),
+          opencodeProvider("second", ["opencode/deepseek-v4.1-flash-free"]),
         ],
         requested: { instanceId: "first" },
         now,
-        turnsToday: turnsFrom({ "first|opencode/big-pickle": 90, "first|opencode/beam-free": 20 }),
+        turnsToday: turnsFrom({
+          "first|opencode/deepseek-v4.1-flash-free": 90,
+          "first|opencode/hy4-flash-free": 20,
+        }),
         blocked: never,
       }),
-    ).toEqual({ instanceId: "first", model: "opencode/beam-free" });
+    ).toEqual({ instanceId: "first", model: "opencode/hy4-flash-free" });
   });
 
   it("returns null for a requested orchestrator instance", () => {
-    const providers = [claude("claudeAuto", 10), opencodeProvider("free", ["opencode/big-pickle"])];
+    const providers = [
+      claude("claudeAuto", 10),
+      opencodeProvider("free", ["opencode/hy4-flash-free"]),
+    ];
     expect(
       pickAutoWorker({
         providers,
@@ -1505,15 +1517,15 @@ describe("pickAutoWorker", () => {
 
   it("returns null when every candidate is out of budget", () => {
     const providers = [
-      opencodeProvider("free", ["opencode/big-pickle", "opencode/deepseek-v4.1-flash-free"]),
+      opencodeProvider("free", ["opencode/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]),
     ];
     expect(
       pickAutoWorker({
         providers,
-        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        requested: { instanceId: "free", model: "opencode/hy4-flash-free" },
         now,
         turnsToday: turnsFrom({
-          "free|opencode/big-pickle": 100,
+          "free|opencode/hy4-flash-free": 100,
           "free|opencode/deepseek-v4.1-flash-free": 100,
         }),
         blocked: never,
@@ -1522,11 +1534,11 @@ describe("pickAutoWorker", () => {
   });
 
   it("uses a named OpenRouter free worker until the shared pool reaches its cap", () => {
-    const model = "openrouter/example/free-model:free";
-    const fallback = "opencode/big-pickle";
+    const model = "openrouter/recursive/flint-v1.1:free";
+    const fallback = "opencode/deepseek-v4.1-flash-free";
     const input = {
       providers: [
-        opencodeProvider("free", [model, "openrouter/example/other-model:free", fallback]),
+        opencodeProvider("free", [model, "openrouter/scaledown/toolcall:free", fallback]),
       ],
       requested: { instanceId: "free", model },
       now,
@@ -1547,21 +1559,24 @@ describe("pickAutoWorker", () => {
   });
 
   it("prioritizes OpenRouter free over Zen free when no model is requested", () => {
-    const openrouter = "openrouter/example/model:free";
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
     expect(
       pickAutoWorker({
-        providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
+        providers: [opencodeProvider("free", ["opencode/deepseek-v4.1-flash-free", openrouter])],
         driver: "opencode",
         now,
-        turnsToday: turnsFrom({ "free|opencode/big-pickle": 0, "free|openrouter": 10 }),
+        turnsToday: turnsFrom({
+          "free|opencode/deepseek-v4.1-flash-free": 0,
+          "free|openrouter": 10,
+        }),
         blocked: never,
       }),
     ).toEqual({ instanceId: "free", model: openrouter });
   });
 
   it("spreads a no-model OpenRouter pick to the model with fewer turns today, catalog order on a tie", () => {
-    const first = "openrouter/example/first:free";
-    const second = "openrouter/example/second:free";
+    const first = "openrouter/recursive/flint-v1.1:free";
+    const second = "openrouter/scaledown/toolcall:free";
     const pick = (turns: Record<string, number>) =>
       pickAutoWorker({
         providers: [opencodeProvider("free", [first, second])],
@@ -1584,25 +1599,25 @@ describe("pickAutoWorker", () => {
   });
 
   it("falls back to Zen free after OpenRouter allowance is exhausted when no model is requested", () => {
-    const openrouter = "openrouter/example/model:free";
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
     expect(
       pickAutoWorker({
-        providers: [opencodeProvider("free", ["opencode/big-pickle", openrouter])],
+        providers: [opencodeProvider("free", ["opencode/deepseek-v4.1-flash-free", openrouter])],
         driver: "opencode",
         now,
         turnsToday: turnsFrom({ "free|openrouter": 1000 }),
         blocked: never,
       }),
-    ).toEqual({ instanceId: "free", model: "opencode/big-pickle" });
+    ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
   });
 
   it("for an unavailable explicit OpenRouter model, prefers another OpenRouter worker over Zen", () => {
-    const requested = "openrouter/example/requested:free";
-    const otherOpenRouter = "openrouter/example/other:free";
+    const requested = "openrouter/recursive/flint-v1.1:free";
+    const otherOpenRouter = "openrouter/scaledown/toolcall:free";
     expect(
       pickAutoWorker({
         providers: [
-          opencodeProvider("a", [requested, "opencode/big-pickle"]),
+          opencodeProvider("a", [requested, "opencode/deepseek-v4.1-flash-free"]),
           opencodeProvider("b", [otherOpenRouter]),
         ],
         requested: { instanceId: "a", model: requested },
@@ -1614,23 +1629,27 @@ describe("pickAutoWorker", () => {
   });
 
   it("moves a job from a benched Zen model to OpenRouter before another Zen model", () => {
-    const openrouter = "openrouter/example/model:free";
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
     expect(
       pickAutoWorker({
         providers: [
-          opencodeProvider("free", ["opencode/big-pickle", "opencode/other-free", openrouter]),
+          opencodeProvider("free", [
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
+            openrouter,
+          ]),
         ],
-        requested: { instanceId: "free", model: "opencode/big-pickle" },
+        requested: { instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" },
         now,
         turnsToday: turnsFrom({}),
-        blocked: (_instanceId, pool) => pool === "opencode/big-pickle",
+        blocked: (_instanceId, pool) => pool === "opencode/deepseek-v4.1-flash-free",
       }),
     ).toEqual({ instanceId: "free", model: openrouter });
   });
 
   it("skips an OpenRouter free model that is benched on its own", () => {
-    const first = "openrouter/example/first:free";
-    const second = "openrouter/example/second:free";
+    const first = "openrouter/recursive/flint-v1.1:free";
+    const second = "openrouter/scaledown/toolcall:free";
     expect(
       pickAutoWorker({
         providers: [opencodeProvider("free", [first, second])],
@@ -1643,22 +1662,82 @@ describe("pickAutoWorker", () => {
   });
 
   it("benches one OpenRouter free model for its upstream's limit and the pool for the account's", () => {
-    const model = "openrouter/example/model:free";
+    const model = "openrouter/recursive/flint-v1.1:free";
     const provider = opencodeProvider("free", [model]);
     expect(autoBenchPool(provider, model, now, undefined, "Provider returned error")).toBe(model);
     expect(
       autoBenchPool(provider, model, now, undefined, "Rate limit exceeded: free-models-per-day"),
     ).toBe("openrouter");
-    expect(autoBenchPool(provider, "opencode/big-pickle", now)).toBe("opencode/big-pickle");
+    expect(autoBenchPool(provider, "opencode/hy4-flash-free", now)).toBe("opencode/hy4-flash-free");
   });
 
   it("maps each driver and model to its daily turn cap", () => {
     expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
     expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
-    expect(autoDailyCap("opencode", "opencode/big-pickle")).toBe(100);
+    expect(autoDailyCap("opencode", "opencode/hy4-flash-free")).toBe(100);
     expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(1000);
     expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
     expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
+  });
+
+  it("keeps a normal thread's workers on free models that do not train on inputs", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/big-pickle",
+        "opencode/flint-40b-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "opencode/deepseek-v4.1-flash-free",
+      ]),
+    ];
+    const input = (requested?: { model: string }) => ({
+      providers,
+      driver: "opencode",
+      ...(requested ? { requested } : {}),
+      now,
+      turnsToday: turnsFrom({}),
+      blocked: never,
+    });
+    expect(pickAutoWorker(input())).toEqual({
+      instanceId: "free",
+      model: "opencode/deepseek-v4.1-flash-free",
+    });
+    expect(pickAutoWorker(input({ model: "opencode/big-pickle" }))).toEqual({
+      instanceId: "free",
+      model: "opencode/deepseek-v4.1-flash-free",
+    });
+  });
+
+  it("gives a swarm thread's workers Zen's other free models too, but no OpenRouter model outside the list", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/big-pickle",
+        "opencode/flint-40b-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "opencode/deepseek-v4.1-flash-free",
+        "openrouter/recursive/flint-v1.1:free",
+      ]),
+    ];
+    const input = (requested?: { model: string }) => ({
+      providers,
+      driver: "opencode",
+      swarm: true,
+      ...(requested ? { requested } : {}),
+      now,
+      turnsToday: turnsFrom({}),
+      blocked: never,
+    });
+    expect(pickAutoWorker(input({ model: "opencode/big-pickle" }))).toEqual({
+      instanceId: "free",
+      model: "opencode/big-pickle",
+    });
+    expect(
+      pickAutoWorker(input({ model: "openrouter/nvidia/nemotron-3.5-lightning:free" })),
+    ).toEqual({ instanceId: "free", model: "openrouter/recursive/flint-v1.1:free" });
+  });
+
+  it("counts OpenRouter's free router against the shared OpenRouter pool", () => {
+    expect(autoQuotaPool("opencode", "openrouter/openrouter/free")).toBe("openrouter");
+    expect(autoDailyCap("opencode", "openrouter/openrouter/free")).toBe(1000);
   });
 });
 
@@ -1868,7 +1947,7 @@ describe("Auto switches", () => {
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
     expect(autoOrchestratorNote("medium")).toContain(
-      "Give free workers every checkable public-code piece",
+      "Give free workers every checkable piece the auto skill allows them",
     );
   });
 
@@ -1931,6 +2010,6 @@ describe("Auto switches", () => {
     expect(autoOrchestratorNote("high")).not.toMatch(/sonnet|haiku/i);
     expect(autoOrchestratorNote("high", false, true)).toContain("claude-sonnet-5-5");
     expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
-    expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/big-pickle")).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/hy4-flash-free")).toBe(false);
   });
 });
