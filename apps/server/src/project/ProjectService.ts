@@ -88,7 +88,7 @@ export interface ProjectBootstrapInput extends ProjectCreateInput {}
 export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
-  readonly force?: boolean;
+  readonly force?: boolean | undefined;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
