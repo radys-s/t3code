@@ -109,7 +109,7 @@ const startRecordingServer = (
           binaryPath,
           directory: tempDir,
           port: 4096,
-          environment,
+          environment: { PATH: process.env.PATH, ...environment },
           verify: () => Effect.succeed("1.0.0"),
         }),
       ),
@@ -133,7 +133,6 @@ describe("startOpenCodeServerProcess", () => {
   it.effect("gives a server started without a configured password a generated one", () =>
     Effect.gen(function* () {
       const { server, received } = yield* startRecordingServer("OPENCODE_SERVER_PASSWORD", {
-        PATH: process.env.PATH,
         OPENCODE_SERVER_PASSWORD: "",
       });
 
@@ -144,11 +143,10 @@ describe("startOpenCodeServerProcess", () => {
 
   it.effect("starts the server with OpenRouter's data collection denied", () =>
     Effect.gen(function* () {
-      const { received } = yield* startRecordingServer("OPENCODE_CONFIG_CONTENT", {
-        PATH: process.env.PATH,
-      });
+      const { received } = yield* startRecordingServer("OPENCODE_CONFIG_CONTENT", {});
 
-      expect(JSON.parse(received)).toEqual(NO_DATA_COLLECTION);
+      // The runner may inherit an OpenCode config of its own; the deny must still reach the server.
+      expect(JSON.parse(received)).toMatchObject(NO_DATA_COLLECTION);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
