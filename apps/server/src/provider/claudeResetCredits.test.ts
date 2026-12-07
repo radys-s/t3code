@@ -259,3 +259,12 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
     }),
   );
 });
+
+describe("claudePlanScale", () => {
+  it("reads the plan's size from Claude's rate-limit tier", () => {
+    expect(ClaudeResetCredits.claudePlanScale("default_claude_max_5x")).toBe(5);
+    expect(ClaudeResetCredits.claudePlanScale("default_claude_max_20x")).toBe(20);
+    expect(ClaudeResetCredits.claudePlanScale("default_claude_ai")).toBeUndefined();
+    expect(ClaudeResetCredits.claudePlanScale(undefined)).toBeUndefined();
+  });
+});

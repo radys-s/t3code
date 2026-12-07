@@ -317,6 +317,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
                 ),
+              () =>
+                usageAccess.pipe(
+                  Effect.flatMap((allowed) =>
+                    allowed ? ClaudeResetCredits.readClaudePlanScale(configDir) : Effect.undefined,
+                  ),
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ),
             ),
           ),
           Effect.tap((provider) =>
@@ -383,13 +391,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         response: capabilities.usage,
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
+      // Reset credits and the plan's size come from Claude's sign-in file, which T3 reads only
+      // with usage access.
+      const signInReadable = usesSavedOAuth && !usageLimits.unavailable && (yield* usageAccess);
       const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
+        signInReadable && version
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
+      const planScale = signInReadable
+        ? yield* ClaudeResetCredits.readClaudePlanScale(configDir)
+        : undefined;
       return {
-        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+        usageLimits: {
+          ...usageLimits,
+          ...(resetCredits ? { resetCredits } : {}),
+          ...(planScale ? { planScale } : {}),
+        },
         ...(auth ? { auth } : {}),
       };
     }).pipe(

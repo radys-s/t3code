@@ -683,6 +683,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  /** The signed-in plan's size (Max 5x = 5), which Auto weighs when it compares Claude accounts. */
+  resolvePlanScale?: () => Effect.Effect<number | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -897,6 +899,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
+  const planScale =
+    resolvePlanScale && capabilities.subscriptionType && !usageLimits.unavailable
+      ? yield* resolvePlanScale()
+      : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
@@ -916,7 +922,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+      usageLimits: {
+        ...usageLimits,
+        ...(resetCredits ? { resetCredits } : {}),
+        ...(planScale ? { planScale } : {}),
+      },
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

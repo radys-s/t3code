@@ -577,6 +577,12 @@ function weeklyPace(provider: ServerProvider, model: string, now: number): numbe
   return paces.length > 0 ? Math.min(...paces) : undefined;
 }
 
+/** Weekly pace in base-plan units: 1% of a Max 5x plan holds five times 1% of a Pro plan. */
+function absoluteWeeklyPace(provider: ServerProvider, model: string, now: number) {
+  const pace = weeklyPace(provider, model, now);
+  return pace === undefined ? undefined : pace * (provider.usageLimits?.planScale ?? 1);
+}
+
 /** When the soonest weekly window resets; unused weekly quota is lost then. */
 function weeklyResetAt(provider: ServerProvider, model: string, now: number): number {
   return Math.min(...weeklyWindows(provider, model, now).map((w) => w.resetsAt));
@@ -602,7 +608,8 @@ function roomRank(provider: ServerProvider, model: string, now: number): number 
 
 /**
  * Auto-aware first, then room under 90% everywhere; unknown usage ranks after known accounts with room.
- * Higher weekly pace first, then further-along session (no session window goes last), then sooner weekly reset.
+ * Higher weekly pace in base-plan units first, then further-along session (no session window goes
+ * last), then sooner weekly reset.
  * Past 90% everywhere, the most left.
  */
 function compareInstances(a: ServerProvider, b: ServerProvider, model: string, now: number) {
@@ -613,7 +620,7 @@ function compareInstances(a: ServerProvider, b: ServerProvider, model: string, n
   if (roomRank(a, model, now) === 2) {
     return (peakUsedPercent(a, model, now) ?? 0) - (peakUsedPercent(b, model, now) ?? 0);
   }
-  const pace = comparePace(weeklyPace(a, model, now), weeklyPace(b, model, now));
+  const pace = comparePace(absoluteWeeklyPace(a, model, now), absoluteWeeklyPace(b, model, now));
   if (pace !== 0) return pace;
   const sessionA = sessionUsedPercent(a, model, now);
   const sessionB = sessionUsedPercent(b, model, now);

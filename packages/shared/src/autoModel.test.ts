@@ -330,6 +330,22 @@ describe("resolveAutoModelSelection", () => {
     expect(route(97)).toBe("claudeAutoB");
   });
 
+  it("weighs each account's weekly pace by its plan size", () => {
+    // 2026-12-07: Pro B has 60% left for 65 h (0.92%/h) and the further-along 5-hour window. Max 5x
+    // W has 32% left for 52 h (0.62%/h of its own plan), which is 3.1%/h of a Pro plan.
+    const providers = (wPlanScale?: number) => {
+      const w = withWeekly(claude("claudeAutoW", 5), 68, inHours(52));
+      return [
+        withWeekly(claude("claudeAutoB", 60), 40, inHours(65)),
+        wPlanScale === undefined
+          ? w
+          : ({ ...w, usageLimits: { ...w.usageLimits, planScale: wPlanScale } } as ServerProvider),
+      ];
+    };
+    expect(routeTo(providers())).toBe("claudeAutoB");
+    expect(routeTo(providers(5))).toBe("claudeAutoW");
+  });
+
   it("ranks an account without weekly data after one with it", () => {
     // A's 5-hour window is further along, but A's weekly use is unknown, not 0%.
     const providers = [

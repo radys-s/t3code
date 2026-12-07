@@ -623,3 +623,20 @@ the 1000 cap, the new limits and note, and the spread; `check:changed` passes (2
 **Proof.** The new test and the updated exact-note test fail without the note and pass
 with it; `check:changed` passes (2577 tests).
 **Next.** Rebuild and restart; watch whether threads keep to five lines.
+
+## 2026-12-07 — Auto weighs Claude accounts by plan size
+
+**What and why.** Tomáš saw Auto send work to Claude B (Pro) while Claude W (Max 5x)
+stayed nearly idle. Auto ranked accounts by percent of weekly quota left per hour, as if
+every plan were the same size, and broke ties within 15% by the further-along 5-hour
+window, which on a Pro plan fills five times faster. On 2026-12-07 B stood at 95% of its
+5-hour window and 88% of its week; W at 3% and 71%.
+
+- Claude usage limits now carry `planScale` (Max 5x = 5, Max 20x = 20), read from the
+  `rateLimitTier` in Claude's sign-in file with usage access, kept through mid-turn updates.
+- `compareInstances` compares weekly pace times plan size, so 1% of W counts five times
+  1% of B. Two Pro accounts rank as before.
+
+**Proof.** The new routing test sends the 2026-12-07 numbers to B without the plan size and
+to W with it, and fails with the scaling removed; tier parsing and the merge are covered.
+**Next.** Rebuild and restart; watch new Claude turns land on W.
