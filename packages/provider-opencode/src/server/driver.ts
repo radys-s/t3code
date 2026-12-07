@@ -299,6 +299,12 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    // Read from the environment the server starts with, so Auto sees what OpenRouter is told.
+    const dataCollection = OpenCodeRuntime.openRouterDataCollection(processEnv);
+    const stamp = (draft: Parameters<typeof stampIdentity>[0]) => ({
+      ...stampIdentity(draft),
+      dataCollection,
+    });
     const effectiveConfig = {
       ...config,
       enabled,
@@ -639,7 +645,7 @@ export const OpenCodeDriver: ProviderDriver<
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),
-      Effect.map(stampIdentity),
+      Effect.map(stamp),
       Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
     );
@@ -759,7 +765,7 @@ export const OpenCodeDriver: ProviderDriver<
         snapshot.status !== "ready" &&
         snapshot.auth.status === "unknown",
       initialSnapshot: (settings) =>
-        makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
+        makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stamp)),
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,

@@ -42,6 +42,25 @@ const resolveContent = (instance?: string, inherited?: string) =>
     inherited === undefined ? {} : { OPENCODE_CONFIG_CONTENT: inherited },
   );
 
+describe("openRouterDataCollection", () => {
+  it("is denied unless the instance's config allows it", () => {
+    const dataCollection = (instance: string) =>
+      OpenCodeRuntime.openRouterDataCollection({ OPENCODE_CONFIG_CONTENT: instance }, {});
+    expect(dataCollection("{}")).toBe("deny");
+    expect(
+      dataCollection(
+        JSON.stringify({
+          provider: {
+            openrouter: { options: { extraBody: { provider: { data_collection: "allow" } } } },
+          },
+        }),
+      ),
+    ).toBe("allow");
+    // Content T3 cannot read may let OpenRouter keep requests, so it never counts as denied.
+    expect(dataCollection("{ // jsonc\n}")).toBe("allow");
+  });
+});
+
 describe("resolveOpenCodeConfigContent", () => {
   it("asks OpenRouter not to store or train on requests by default", () => {
     expect(JSON.parse(resolveContent())).toEqual(NO_DATA_COLLECTION);

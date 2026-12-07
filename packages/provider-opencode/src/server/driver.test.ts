@@ -89,11 +89,16 @@ const layer = Layer.mergeAll(
   Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode2Runtime),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
+const create = (
+  config: Partial<OpenCodeSettings>,
+  http: HttpClient.HttpClient,
+  enabled = true,
+  environment: Parameters<typeof OpenCodeDriver.create>[0]["environment"] = [],
+) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
-    environment: [],
+    environment,
     enabled,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
@@ -438,6 +443,27 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       const snapshot = yield* instance.snapshot.refresh;
       assert.isFalse(snapshot.enabled);
       assert.deepStrictEqual(probed, []);
+    }),
+  );
+
+  it.effect("tells Auto whether OpenRouter may keep the instance's requests", () =>
+    Effect.gen(function* () {
+      const dataCollection = (content: string) =>
+        create({ serverUrl: "http://127.0.0.1:4096" }, noHttp, false, [
+          { name: "OPENCODE_CONFIG_CONTENT", value: content, sensitive: false },
+        ]).pipe(
+          Effect.flatMap((instance) => instance.snapshot.refresh),
+          Effect.map((snapshot) => snapshot.dataCollection),
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCode2Runtime),
+        );
+      const allow = {
+        provider: {
+          openrouter: { options: { extraBody: { provider: { data_collection: "allow" } } } },
+        },
+      };
+
+      assert.strictEqual(yield* dataCollection("{}"), "deny");
+      assert.strictEqual(yield* dataCollection(JSON.stringify(allow)), "allow");
     }),
   );
 

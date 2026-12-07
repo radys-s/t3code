@@ -876,23 +876,29 @@ export function isAutoWorkerModelAllowed(
   model: string,
   swarm: boolean,
 ): boolean {
-  return driver !== "opencode" || isWorkerModel(driver, model, undefined, swarm);
+  return (
+    driver !== "opencode" ||
+    NO_TRAINING_FREE_MODELS.has(model) ||
+    (swarm && isOpencodeFreeModel(model))
+  );
 }
 
 function isWorkerModel(
-  driver: string,
+  provider: ServerProvider,
   slug: string,
   wantedModel: string | undefined,
   swarm: boolean,
 ): boolean {
-  if (driver === "opencode") {
-    // A swarm adds Zen's free models that train on inputs. OpenRouter's have no endpoint left.
+  if (provider.driver === "opencode") {
+    // An instance that lets OpenRouter keep requests, or does not say, serves only a swarm.
+    if (provider.dataCollection !== "deny") return swarm && isOpencodeFreeModel(slug);
+    // A swarm adds Zen's free models that train on inputs; OpenRouter's have no endpoint here.
     return (
       NO_TRAINING_FREE_MODELS.has(slug) ||
       (swarm && isOpencodeFreeModel(slug) && !isOpenRouterFreeModel(slug))
     );
   }
-  if (driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);
+  if (provider.driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);
   return slug === (wantedModel ?? PRIVATE_WORKER_MODEL);
 }
 
@@ -965,7 +971,7 @@ export function pickAutoWorker(input: {
         .map((model) => model.slug)
         .filter(
           (slug) =>
-            isWorkerModel(driver, slug, wantedModel, input.swarm === true) &&
+            isWorkerModel(provider, slug, wantedModel, input.swarm === true) &&
             usable(provider, slug, input.now),
         )
         .map((model) => {

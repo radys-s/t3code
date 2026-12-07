@@ -1610,6 +1610,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       input.model === undefined
         ? []
         : [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
+    // OpenCode always reports it; T3's default denies OpenRouter's data collection.
+    ...(input.driver === "opencode" ? { dataCollection: "deny" as const } : {}),
     slashCommands: [],
     skills: [],
   });
@@ -3469,7 +3471,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             model: "opencode/big-pickle",
           }),
         ),
-        "free models that do not train on inputs",
+        "otherwise these that do not train on inputs",
       );
 
       // Super opens the strong workers: at High only, never Fable, on an account with quota to spare.

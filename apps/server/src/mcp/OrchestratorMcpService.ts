@@ -3214,7 +3214,7 @@ const make = Effect.gen(function* () {
           ) {
             return yield* failure(
               "invalid_request",
-              `Outside a swarm, an Auto thread's opencode workers run only free models that do not train on inputs: ${[...NO_TRAINING_FREE_MODELS].join(", ")}.`,
+              `An Auto thread's opencode workers run only free models: in a swarm any free one, otherwise these that do not train on inputs: ${[...NO_TRAINING_FREE_MODELS].join(", ")}.`,
             );
           }
           const local = (yield* loadProviders).filter((provider) => provider.driver === driverKind);

@@ -97,6 +97,26 @@ export function resolveOpenCodeConfigContent(
   return Exit.isSuccess(encoded) ? encoded.value : content;
 }
 
+/** OpenRouter's data collection for this server's requests: "deny" only when its config says so. */
+export function openRouterDataCollection(
+  inputEnvironment: Readonly<Record<string, string | undefined>> | undefined,
+  inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
+): "deny" | "allow" {
+  const decoded = decodeUnknownJsonStringExit(
+    resolveOpenCodeConfigContent(inputEnvironment, inheritedEnvironment),
+  );
+  if (Exit.isFailure(decoded)) return "allow";
+  const collection = [
+    "provider",
+    "openrouter",
+    "options",
+    "extraBody",
+    "provider",
+    "data_collection",
+  ].reduce<unknown>((node, key) => (isJsonObject(node) ? node[key] : undefined), decoded.value);
+  return collection === "deny" ? "deny" : "allow";
+}
+
 export function resolveOpenCodeServerPassword(
   input: {
     readonly external: boolean;

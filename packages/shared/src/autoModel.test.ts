@@ -25,6 +25,7 @@ import {
   autoQuotaPool,
   isAutoModelSelection,
   isAutoModelSlug,
+  isAutoWorkerModelAllowed,
   pickAutoWorker,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
@@ -1363,12 +1364,17 @@ describe("pickAutoWorker", () => {
     isCustom: false,
     capabilities: null,
   });
-  const opencodeProvider = (id: string, slugs: ReadonlyArray<string>): ServerProvider =>
+  const opencodeProvider = (
+    id: string,
+    slugs: ReadonlyArray<string>,
+    dataCollection: "deny" | "allow" = "deny",
+  ): ServerProvider =>
     ({
       ...claude(id, 0, false),
       driver: ProviderDriverKind.make("opencode"),
       models: slugs.map(workModel),
       usageLimits: undefined,
+      dataCollection,
     }) as unknown as ServerProvider;
   const antigravityProvider = (
     id: string,
@@ -1738,6 +1744,38 @@ describe("pickAutoWorker", () => {
   it("counts OpenRouter's free router against the shared OpenRouter pool", () => {
     expect(autoQuotaPool("opencode", "openrouter/openrouter/free")).toBe("openrouter");
     expect(autoDailyCap("opencode", "openrouter/openrouter/free")).toBe(1000);
+  });
+
+  it("gives an OpenCode instance that lets OpenRouter keep requests only to a swarm", () => {
+    const nemotron = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+    const deepseek = "opencode/deepseek-v4.1-flash-free";
+    const open = opencodeProvider("open", [nemotron, deepseek], "allow");
+    const pick = (providers: ReadonlyArray<ServerProvider>, swarm: boolean) =>
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "open", model: nemotron },
+        swarm,
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: never,
+      });
+    const providers = [opencodeProvider("private", [deepseek]), open];
+    expect(pick(providers, false)).toEqual({ instanceId: "private", model: deepseek });
+    expect(pick(providers, true)).toEqual({ instanceId: "open", model: nemotron });
+    // An instance that does not say how OpenRouter treats its requests counts as one that keeps them.
+    const { dataCollection: _dataCollection, ...unknown } = open;
+    expect(pick([unknown], false)).toBeNull();
+    expect(pick([unknown], true)).toEqual({ instanceId: "open", model: nemotron });
+  });
+
+  it("lets a swarm name any free OpenCode model on another machine, and a normal thread the list", () => {
+    const nemotron = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+    expect(isAutoWorkerModelAllowed("opencode", nemotron, false)).toBe(false);
+    expect(isAutoWorkerModelAllowed("opencode", nemotron, true)).toBe(true);
+    expect(isAutoWorkerModelAllowed("opencode", "opencode/deepseek-v4.1-flash-free", false)).toBe(
+      true,
+    );
+    expect(isAutoWorkerModelAllowed("opencode", "opencode/gpt-5", true)).toBe(false);
   });
 });
 

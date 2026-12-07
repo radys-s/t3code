@@ -271,6 +271,9 @@ export const ServerProvider = Schema.Struct({
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  // Whether model hosts may store or train on this instance's requests (OpenCode: OpenRouter's
+  // data_collection). Auto gives normal threads only instances that deny it; unset is unknown.
+  dataCollection: Schema.optionalKey(Schema.Literals(["deny", "allow"])),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,

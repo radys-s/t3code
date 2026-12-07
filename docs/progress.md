@@ -694,3 +694,21 @@ server's environment) and the project switches; the server tests for Auto worker
 **Next.** Restart, switch OpenCode off for NextApp, CanSmallModelsModel, overview dashboard
 and School AI Server, then install the new `auto` skill text and watch the daily OpenRouter
 count.
+
+## 2026-12-07 — Swarm-only OpenCode instance for OpenRouter's data-collecting models
+
+**What and why.** The deny left eight OpenRouter free models (four Nemotron, two Gemma, LFM,
+Particle) unusable in every mode, but Tomáš wants Swarm to use every free model. An OpenCode
+instance whose config lets OpenRouter collect data now serves Swarm threads only.
+
+- Every OpenCode snapshot says whether OpenRouter may keep its requests (`dataCollection`),
+  read from the environment its server starts with, so Auto sees what OpenRouter is told.
+- Normal threads use only instances that say `deny`. An instance that says `allow`, or says
+  nothing, serves only a swarm, with any free model.
+- On a linked machine a swarm may name any free model; the peer decides whether it serves.
+
+**Proof.** Driver, runtime and picker tests: a normal thread naming a model on the open
+instance gets the private instance's model, a swarm gets the open one, and an instance that
+says nothing counts as open.
+**Next.** Tomáš adds an OpenCode instance labelled "Swarm" (id `opencode_swarm`) whose
+`OPENCODE_CONFIG_CONTENT` allows data collection; the four work projects switch it off first.
