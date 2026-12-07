@@ -4,6 +4,8 @@ import {
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
   type Project,
+  type ProjectProviderInstanceOverride,
+  type ProjectSettingsOverrides,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
@@ -53,6 +55,19 @@ import {
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+
+/** The project's provider switches after `changes`. A null `enabled` drops that switch. */
+function withProviderInstanceSwitches(
+  stored: ProjectSettingsOverrides["providerInstances"],
+  changes: NonNullable<ProjectUpdatePayload["providerInstances"]>,
+): Record<string, ProjectProviderInstanceOverride> {
+  const next: Record<string, ProjectProviderInstanceOverride> = { ...stored };
+  for (const [instanceId, { enabled }] of Object.entries(changes)) {
+    if (enabled === null) delete next[instanceId];
+    else next[instanceId] = { ...next[instanceId], enabled };
+  }
+  return next;
+}
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
@@ -551,13 +566,18 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
     input: Pick<
       ProjectUpdateInput,
-      "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
+      | "scripts"
+      | "defaultModelSelection"
+      | "defaultThreadEnvMode"
+      | "autoPull"
+      | "providerInstances"
     >,
   ) =>
     input.scripts === undefined &&
     input.defaultModelSelection === undefined &&
     input.defaultThreadEnvMode === undefined &&
-    input.autoPull === undefined
+    input.autoPull === undefined &&
+    input.providerInstances === undefined
       ? Effect.void
       : serverSettings.getSettings.pipe(
           // A patch replaces the project's whole entry, so its other overrides are carried over.
@@ -572,6 +592,14 @@ export const make = Effect.gen(function* () {
                 ? {}
                 : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
               ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
+              ...(input.providerInstances === undefined
+                ? {}
+                : {
+                    providerInstances: withProviderInstanceSwitches(
+                      projectSettingsOverrides[projectId]?.providerInstances,
+                      input.providerInstances,
+                    ),
+                  }),
             };
             // A cleared project default inherits the machine's setting again.
             if (input.defaultModelSelection === null) delete entry.defaultModelSelection;

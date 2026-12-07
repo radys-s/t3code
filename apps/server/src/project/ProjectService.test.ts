@@ -716,6 +716,50 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("switches provider instances for one project and keeps its other switches", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const projectId = ProjectId.make("project:provider-switches");
+      const opencode = ProviderInstanceId.make("opencode");
+      const codex = ProviderInstanceId.make("codex");
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "worktree" } },
+      });
+      yield* service.create({
+        commandId: CommandId.make("command:provider-switches:create"),
+        projectId,
+        title: "Provider switches",
+        workspaceRoot: "/work/provider-switches",
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:provider-switches:off"),
+        projectId,
+        providerInstances: { [opencode]: { enabled: false } },
+      });
+      yield* service.update({
+        commandId: CommandId.make("command:provider-switches:codex"),
+        projectId,
+        providerInstances: { [codex]: { enabled: true } },
+      });
+      assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+        defaultThreadEnvMode: "worktree",
+        providerInstances: { [opencode]: { enabled: false }, [codex]: { enabled: true } },
+      });
+
+      // null hands the instance back to the environment's setting.
+      yield* service.update({
+        commandId: CommandId.make("command:provider-switches:inherit"),
+        projectId,
+        providerInstances: { [opencode]: { enabled: null } },
+      });
+      assert.deepEqual(
+        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.providerInstances,
+        { [codex]: { enabled: true } },
+      );
+    }),
+  );
+
   it.effect("rejects a workspace another active project holds", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

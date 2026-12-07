@@ -12,6 +12,7 @@ import {
   type Project as ProjectRecord,
   type ModelSelection,
   type ProjectScript,
+  type ProjectSettingsOverrides,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
   ThreadId,
@@ -63,6 +64,7 @@ const clientLaunchHarness = (input: {
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
+  readonly overrideProviderInstances?: ProjectSettingsOverrides["providerInstances"];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
@@ -97,16 +99,21 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.overrideModel === undefined && input.overrideProviderInstances === undefined
         ? {}
         : {
             projectSettingsFolded: true,
             projectSettingsOverrides: {
               [projectId]: {
-                defaultModelSelection: input.overrideModel,
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
                 ...(input.overrideScripts === undefined
                   ? {}
                   : { defaultProjectScripts: input.overrideScripts }),
+                ...(input.overrideProviderInstances === undefined
+                  ? {}
+                  : { providerInstances: input.overrideProviderInstances }),
               },
             },
           }),
@@ -1653,8 +1660,9 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   }),
 );
 
-it.effect("reading a project shows the default model and actions saved in Settings", () =>
+it.effect("reading a project shows the default model, actions and switches saved in Settings", () =>
   Effect.gen(function* () {
+    const opencode = ProviderInstanceId.make("opencode");
     const overrideModel = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-sonnet",
@@ -1666,6 +1674,7 @@ it.effect("reading a project shows the default model and actions saved in Settin
       runtimeModeCeiling: "full-access",
       overrideModel,
       overrideScripts,
+      overrideProviderInstances: { [opencode]: { enabled: false } },
       launched: [],
     });
     const dependencies = Layer.merge(
@@ -1705,6 +1714,7 @@ it.effect("reading a project shows the default model and actions saved in Settin
     expect(read.at(-1)?.result).toMatchObject({
       defaultModelSelection: overrideModel,
       scripts: overrideScripts,
+      providerInstances: { [opencode]: { enabled: false } },
     });
   }),
 );

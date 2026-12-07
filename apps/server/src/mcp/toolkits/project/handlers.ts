@@ -209,6 +209,7 @@ const withSavedProjectSettings = Effect.gen(function* () {
   );
   return (project: ProjectRecord) => {
     const resolved = resolveProjectSettings(settings, project.id, project);
+    const providerInstances = settings.projectSettingsOverrides[project.id]?.providerInstances;
     return {
       ...project,
       defaultModelSelection:
@@ -216,6 +217,9 @@ const withSavedProjectSettings = Effect.gen(function* () {
           ? resolved.settings.defaultModelSelection
           : null,
       scripts: resolveProjectScripts(settings, project),
+      ...(providerInstances === undefined || Object.keys(providerInstances).length === 0
+        ? {}
+        : { providerInstances }),
     };
   };
 });

@@ -14,8 +14,10 @@ import {
   ProviderInteractionMode,
   Project,
   ProjectCreatePayload,
+  ProjectProviderInstanceOverride,
   ProjectUpdatePayload,
   ProjectId,
+  ProviderInstanceId,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -44,8 +46,18 @@ import * as SourceControlRepositoryService from "../../../sourceControl/SourceCo
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+/** A project as agents see it, with the provider instances it switches on or off. */
+const ProjectWithSettings = Schema.Struct({
+  ...Project.fields,
+  providerInstances: Schema.optional(
+    Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride).annotate({
+      description: "Provider instances this project alone switches on or off.",
+    }),
+  ),
+});
+
 const shared = {
-  success: Project,
+  success: ProjectWithSettings,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
@@ -65,7 +77,7 @@ const ProjectListTool = Tool.make("t3_project_list", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Struct({
-    projects: Schema.Array(Project),
+    projects: Schema.Array(ProjectWithSettings),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
 })
@@ -73,7 +85,7 @@ const ProjectListTool = Tool.make("t3_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
-  description: "Read one project: workspace and saved scripts.",
+  description: "Read one project: workspace, saved scripts and provider switches.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,

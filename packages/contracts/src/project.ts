@@ -3,6 +3,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 import {
   CommandId,
   ForwardCompatibleUnion,
@@ -233,6 +234,15 @@ export const ProjectUpdatePayload = Schema.Struct({
   archived: Schema.optional(
     Schema.Boolean.annotate({
       description: "Threads and files are kept.",
+    }),
+  ),
+  providerInstances: Schema.optional(
+    Schema.Record(
+      ProviderInstanceId,
+      Schema.Struct({ enabled: Schema.NullOr(Schema.Boolean) }),
+    ).annotate({
+      description:
+        "Switch provider instances on or off in this project by instance id; null follows the environment. Other instances are unchanged.",
     }),
   ),
 });
