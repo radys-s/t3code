@@ -58,15 +58,43 @@ const OpenCodeHealthSchema = Schema.Struct({
 });
 const decodeOpenCodeHealth = Schema.decodeUnknownEffect(OpenCodeHealthSchema);
 
-function resolveOpenCodeConfigContent(
+const decodeUnknownJsonStringExit = Schema.decodeUnknownExit(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Asks OpenRouter to serve a request only from endpoints that neither store nor train on it:
+ * Auto gives its free models private code. A `data_collection` the instance sets still wins.
+ */
+const OPENROUTER_NO_DATA_COLLECTION = {
+  provider: { openrouter: { options: { extraBody: { provider: { data_collection: "deny" } } } } },
+};
+
+function isJsonObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mergeOver(defaults: unknown, value: unknown): unknown {
+  if (!isJsonObject(defaults) || !isJsonObject(value)) return value;
+  return Object.fromEntries([
+    ...Object.entries(defaults),
+    ...Object.entries(value).map(([key, entry]) => [key, mergeOver(defaults[key], entry)]),
+  ]);
+}
+
+export function resolveOpenCodeConfigContent(
   inputEnvironment: Readonly<Record<string, string | undefined>> | undefined,
   inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  return (
+  const content =
     inputEnvironment?.OPENCODE_CONFIG_CONTENT ??
     inheritedEnvironment.OPENCODE_CONFIG_CONTENT ??
-    OPENCODE_EMPTY_CONFIG_CONTENT
+    OPENCODE_EMPTY_CONFIG_CONTENT;
+  // OpenCode reports content it cannot parse, so that passes through as written.
+  const decoded = decodeUnknownJsonStringExit(content);
+  if (Exit.isFailure(decoded) || !isJsonObject(decoded.value)) return content;
+  const encoded = encodeUnknownJsonStringExit(
+    mergeOver(OPENROUTER_NO_DATA_COLLECTION, decoded.value),
   );
+  return Exit.isSuccess(encoded) ? encoded.value : content;
 }
 
 export function resolveOpenCodeServerPassword(
