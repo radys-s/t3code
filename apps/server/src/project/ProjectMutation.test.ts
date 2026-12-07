@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CommandId, type Project, ProjectId } from "@t3tools/contracts";
+import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -25,6 +25,32 @@ const deletedProject: Project = {
 };
 
 describe("mutateProjectWithClone", () => {
+  it.effect("hands an update's whole payload to the project service", () =>
+    Effect.gen(function* () {
+      const updates: Array<unknown> = [];
+      const mutation = {
+        type: "project.update",
+        commandId: CommandId.make("update-switches"),
+        projectId,
+        autoPull: true,
+        providerInstances: { [ProviderInstanceId.make("opencode")]: { enabled: false } },
+      } as const;
+      yield* mutateProjectWithClone(
+        {
+          create: () => Effect.die("unused"),
+          update: (input) =>
+            Effect.sync(() => void updates.push(input)).pipe(Effect.as(deletedProject)),
+          delete: () => Effect.die("unused"),
+        },
+        { discard: () => Effect.die("unused") },
+        mutation,
+      );
+
+      const { type: _type, ...payload } = mutation;
+      expect(updates).toEqual([payload]);
+    }),
+  );
+
   it.effect("keeps the clone when deletion is rejected", () =>
     Effect.gen(function* () {
       const rejected = new ProjectNotEmptyError({ projectId });

@@ -11,57 +11,18 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
   mutation: ProjectMutation,
 ) {
   switch (mutation.type) {
-    case "project.create":
-      return yield* projects.create({
-        commandId: mutation.commandId,
-        projectId: mutation.projectId,
-        title: mutation.title,
-        workspaceRoot: mutation.workspaceRoot,
-        ...(mutation.createWorkspaceRootIfMissing === undefined
-          ? {}
-          : { createWorkspaceRootIfMissing: mutation.createWorkspaceRootIfMissing }),
-        ...(mutation.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: mutation.defaultModelSelection }),
-        ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
-        ...(mutation.trackedFolders === undefined
-          ? {}
-          : { trackedFolders: mutation.trackedFolders }),
-      });
-
-    case "project.update":
-      return yield* projects.update({
-        commandId: mutation.commandId,
-        projectId: mutation.projectId,
-        ...(mutation.title === undefined ? {} : { title: mutation.title }),
-        ...(mutation.workspaceRoot === undefined ? {} : { workspaceRoot: mutation.workspaceRoot }),
-        ...(mutation.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: mutation.defaultModelSelection }),
-        ...(mutation.autoPull === undefined ? {} : { autoPull: mutation.autoPull }),
-        ...(mutation.projectIcon === undefined ? {} : { projectIcon: mutation.projectIcon }),
-        ...(mutation.faviconPath === undefined ? {} : { faviconPath: mutation.faviconPath }),
-        ...(mutation.defaultThreadEnvMode === undefined
-          ? {}
-          : { defaultThreadEnvMode: mutation.defaultThreadEnvMode }),
-        ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
-        ...(mutation.trackedFolders === undefined
-          ? {}
-          : { trackedFolders: mutation.trackedFolders }),
-        ...(mutation.trackFolders === undefined ? {} : { trackFolders: mutation.trackFolders }),
-        ...(mutation.untrackFolders === undefined
-          ? {}
-          : { untrackFolders: mutation.untrackFolders }),
-        ...(mutation.pinned === undefined ? {} : { pinned: mutation.pinned }),
-        ...(mutation.archived === undefined ? {} : { archived: mutation.archived }),
-      });
-
-    case "project.delete":
-      return yield* projects.delete({
-        commandId: mutation.commandId,
-        projectId: mutation.projectId,
-        ...(mutation.force === undefined ? {} : { force: mutation.force }),
-      });
+    case "project.create": {
+      const { type: _type, ...input } = mutation;
+      return yield* projects.create(input);
+    }
+    case "project.update": {
+      const { type: _type, ...input } = mutation;
+      return yield* projects.update(input);
+    }
+    case "project.delete": {
+      const { type: _type, ...input } = mutation;
+      return yield* projects.delete(input);
+    }
   }
 });
 
