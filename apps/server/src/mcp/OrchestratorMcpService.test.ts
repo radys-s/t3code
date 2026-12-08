@@ -1610,7 +1610,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       input.model === undefined
         ? []
         : [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
-    // OpenCode always reports it; T3's default denies OpenRouter's data collection.
+    // A server T3 starts reports it; T3's default denies OpenRouter's data collection.
     ...(input.driver === "opencode" ? { dataCollection: "deny" as const } : {}),
     slashCommands: [],
     skills: [],

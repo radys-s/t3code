@@ -448,22 +448,24 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
 
   it.effect("tells Auto whether OpenRouter may keep the instance's requests", () =>
     Effect.gen(function* () {
-      const dataCollection = (content: string) =>
-        create({ serverUrl: "http://127.0.0.1:4096" }, noHttp, false, [
+      const dataCollection = (config: Partial<OpenCodeSettings>, content: string) =>
+        create(config, noHttp, false, [
           { name: "OPENCODE_CONFIG_CONTENT", value: content, sensitive: false },
         ]).pipe(
           Effect.flatMap((instance) => instance.snapshot.refresh),
           Effect.map((snapshot) => snapshot.dataCollection),
           Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCode2Runtime),
         );
-      const allow = {
+      const allow = JSON.stringify({
         provider: {
           openrouter: { options: { extraBody: { provider: { data_collection: "allow" } } } },
         },
-      };
+      });
 
-      assert.strictEqual(yield* dataCollection("{}"), "deny");
-      assert.strictEqual(yield* dataCollection(JSON.stringify(allow)), "allow");
+      assert.strictEqual(yield* dataCollection({}, "{}"), "deny");
+      assert.strictEqual(yield* dataCollection({}, allow), "allow");
+      // T3 starts no server for a serverUrl, so that server's own config decides.
+      assert.isUndefined(yield* dataCollection({ serverUrl: "http://127.0.0.1:4096" }, "{}"));
     }),
   );
 

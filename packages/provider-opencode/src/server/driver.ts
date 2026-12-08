@@ -299,11 +299,14 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    // Read from the environment the server starts with, so Auto sees what OpenRouter is told.
-    const dataCollection = OpenCodeRuntime.openRouterDataCollection(processEnv);
+    // A server T3 starts reads this environment; one at serverUrl keeps its own config, unknown here.
+    const dataCollection =
+      config.serverUrl.trim().length > 0
+        ? undefined
+        : OpenCodeRuntime.openRouterDataCollection(processEnv);
     const stamp = (draft: Parameters<typeof stampIdentity>[0]) => ({
       ...stampIdentity(draft),
-      dataCollection,
+      ...(dataCollection === undefined ? {} : { dataCollection }),
     });
     const effectiveConfig = {
       ...config,
