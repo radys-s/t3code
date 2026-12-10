@@ -764,3 +764,18 @@ restarts a failed worker on another free model.
 **Next.** Rebuild and restart. Open question for Tomáš: retry a limit-failed worker on
 another free model, and whether to trim the leads' own context, which is where most Claude
 tokens go.
+
+## 2026-12-10 — Lead context: auto-compact at 200k on the Claude leads
+
+**Why.** Free workers cut what a lead delegates, but most Claude tokens are the lead
+re-reading its own history. Claude W on 2026-12-10, from its session logs: 10 sessions, 1001
+API calls, 200.2M tokens, 97% of them cache reads. Context per call: median 182k, p75 258k,
+p90 336k, max 365k.
+
+**Decision (Tomáš).** "Auto-compact after" went from 400k to 200k on both Claude W instances
+and both Claude B ones. Tokens above a 200k line were 34.4M that day (17%); a 150k line
+would have saved 61.6M (31%) but compacts mid-task far more often, so 200k is the first
+step. No code change: it is the per-instance setting.
+
+**Next.** Compare tokens per lead turn over a few days; go to 150k only if summaries stay
+good enough to resume from.
