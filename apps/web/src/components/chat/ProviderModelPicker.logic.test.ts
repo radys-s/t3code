@@ -39,9 +39,10 @@ describe("withPinnedAutoLevels", () => {
     [id("claudeAgent_2"), [...autoRows, opus]],
   ]);
   const saved = [{ provider: id("codex"), model: "gpt-6-luna" }];
+  const offered = () => true;
 
   it("pins the first Claude instance's Auto levels above saved favorites", () => {
-    expect(withPinnedAutoLevels(saved, entries, options)).toEqual([
+    expect(withPinnedAutoLevels(saved, entries, options, offered)).toEqual([
       { provider: "claudeAgent", model: "auto-adaptive" },
       { provider: "claudeAgent", model: "auto-high" },
       { provider: "claudeAgent", model: "auto-medium" },
@@ -52,17 +53,56 @@ describe("withPinnedAutoLevels", () => {
 
   it("keeps the user's own choice once any Auto level is starred", () => {
     const own = [{ provider: id("claudeAgent_2"), model: "auto-low" }, ...saved];
-    expect(withPinnedAutoLevels(own, entries, options)).toBe(own);
+    expect(withPinnedAutoLevels(own, entries, options, offered)).toBe(own);
   });
 
   it("pins Adaptive for a Codex-only environment", () => {
     expect(
-      withPinnedAutoLevels(saved, entries.slice(0, 1), new Map([[id("codex"), autoRows]]))[0],
+      withPinnedAutoLevels(
+        saved,
+        entries.slice(0, 1),
+        new Map([[id("codex"), autoRows]]),
+        offered,
+      )[0],
     ).toEqual({ provider: "codex", model: "auto-adaptive" });
   });
 
+  it("pins the Auto levels again when the starred ones sit on an instance the picker no longer offers", () => {
+    const own = [
+      { provider: id("claudeAgent"), model: "auto-high" },
+      { provider: id("claudeAgent"), model: "auto-low" },
+      ...saved,
+    ];
+    const everyoneListsAuto = new Map([...options, [id("codex"), autoRows]]);
+    const pinned = withPinnedAutoLevels(
+      own,
+      entries,
+      everyoneListsAuto,
+      (entry) => entry.instanceId !== "claudeAgent",
+    );
+    expect(pinned.slice(0, 4)).toEqual([
+      { provider: "claudeAgent_2", model: "auto-adaptive" },
+      { provider: "claudeAgent_2", model: "auto-high" },
+      { provider: "claudeAgent_2", model: "auto-medium" },
+      { provider: "claudeAgent_2", model: "auto-low" },
+    ]);
+    expect(pinned.slice(4)).toEqual(own);
+  });
+
+  it("never pins from an instance the picker does not offer", () => {
+    expect(
+      withPinnedAutoLevels(
+        saved,
+        entries,
+        options,
+        (entry) => entry.instanceId !== "claudeAgent",
+      )[0],
+    ).toEqual({ provider: "claudeAgent_2", model: "auto-adaptive" });
+    expect(withPinnedAutoLevels(saved, entries, options, () => false)).toBe(saved);
+  });
+
   it("changes nothing when no provider lists the Auto levels", () => {
-    expect(withPinnedAutoLevels(saved, entries.slice(0, 1), options)).toBe(saved);
+    expect(withPinnedAutoLevels(saved, entries.slice(0, 1), options, offered)).toBe(saved);
   });
 });
 

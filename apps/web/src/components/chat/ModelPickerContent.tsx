@@ -397,7 +397,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   useLayoutEffect(() => registerModelPickerContent(), []);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites: savedFavorites } = useEnvironmentModelPreferences(props.environmentId);
-  const favorites = withPinnedAutoLevels(savedFavorites, instanceEntries, modelOptionsByInstance);
+  const favorites = withPinnedAutoLevels(
+    savedFavorites,
+    instanceEntries,
+    modelOptionsByInstance,
+    isProviderInstancePickerReady,
+  );
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
