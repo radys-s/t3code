@@ -685,6 +685,12 @@ const claudeUsageLimit = (message: string | undefined) =>
     ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
     : undefined;
 
+// OpenRouter counts free-model requests per UTC day and its 429 names no reset.
+const openRouterDailyCapResetAt = (message: string | undefined, nowMs: number) =>
+  message !== undefined && /\bfree-models-per-day\b/.test(message)
+    ? new Date((Math.floor(nowMs / 86_400_000) + 1) * 86_400_000).toISOString()
+    : null;
+
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
 const isUsageLimit = (error: {
@@ -3126,13 +3132,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const readable = readableProviderErrorMessage(message, status, response?.body);
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
-              message: readableProviderErrorMessage(message, status, response?.body),
+              message: readable,
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                openRouterDailyCapResetAt(message, now) ??
+                openRouterDailyCapResetAt(readable, now) ??
+                null,
             }),
           });
         }

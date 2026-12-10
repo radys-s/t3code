@@ -737,3 +737,30 @@ forty minutes on the wiring piece; the lead cancelled it and re-briefed the test
 with and without Swarm and Super, and the turn-start test with the project switch.
 **Next.** Restart, install the matching `auto` skill text, and compare the OpenRouter and
 Claude token counts on the dashboard over a few days.
+
+## 2026-12-10 — Free-first live: what it changed, and where the free ceiling is
+
+**Numbers.** The free-first build went live at about 10:30. Before it that morning: 4
+free-worker turns against 31 lead turns. In the 90 minutes after: 21 against 21, and
+OpenRouter led the day's token list (91.2M, Claude W 90.2M, Claude B 73.2M).
+
+**The ceiling.** OpenRouter's free allowance is 1000 requests per UTC day for the whole
+account, and one worker turn makes dozens of requests: it was spent by noon after about 22
+worker turns. More free work in a day can only come from OpenCode Zen's free models, and
+DeepSeek V4.1 Flash hit Zen's own free limit the same afternoon after 8 turns.
+
+**Fixed.**
+
+- OpenRouter's daily-cap error names no reset, so T3 benched the pool for 30 minutes and
+  then sent workers back to fail again. The OpenCode adapter now reports the next 00:00 UTC
+  as the reset for a `free-models-per-day` failure, and the bench holds until then.
+- Auto Low, Medium and High vanished from the picker's Favorites when Claude A's Auto
+  instance was switched off, because the stars pointed at it. The pinned Auto rows now come
+  back from an instance the picker still offers, same driver first.
+
+**What did not work.** Three of five free workers today died on a provider's daily limit
+mid-task (two OpenRouter, one Zen); the lead re-briefed or finished each piece. Nothing
+restarts a failed worker on another free model.
+**Next.** Rebuild and restart. Open question for Tomáš: retry a limit-failed worker on
+another free model, and whether to trim the leads' own context, which is where most Claude
+tokens go.

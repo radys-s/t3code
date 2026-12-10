@@ -857,6 +857,32 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("reports the next UTC midnight as the reset for the daily free cap", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-02T13:45:00.000Z"));
+      const message = "Rate limit exceeded: free-models-per-day-high-balance.";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.failed", {
+          sessionID: SESSION,
+          error: { type: "provider.rate-limit", message },
+        }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const ended = yield* Fiber.join(terminal);
+      assert.equal(ended?.status, "failed");
+      assert.deepEqual(ended?.failure, {
+        class: "usage_limit",
+        code: "provider.rate-limit",
+        message,
+        retryable: null,
+        resetAt: "2026-11-03T00:00:00.000Z",
+      });
+    }),
+  );
+
   // regression: #29289 Claude weekly limits through claude-agent lost their usage-limit reset
   it.effect(
     "classifies a Claude weekly limit as a usage limit that resets at its reported time",
