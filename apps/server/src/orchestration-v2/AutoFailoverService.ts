@@ -5,17 +5,9 @@ import {
   MessageId,
   type OrchestrationV2ThreadShell,
   type RunId,
-  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
-import {
-  AUTO_WORKER_DRIVERS,
-  autoBenchPool,
-  autoWorkerBenchPool,
-  isAdaptiveAutoSelection,
-  routedAutoLevel,
-} from "@t3tools/shared/autoModel";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { autoBenchPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -28,8 +20,12 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { autoWorkerBench, workerBench } from "./AutoWorkerBench.ts";
 import { configureAutoRoutingState, markAutoCooldown } from "./AutoCooldown.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as WorkerModelFallbackService from "./WorkerModelFallbackService.ts";
+
+export { autoWorkerBench } from "./AutoWorkerBench.ts";
 
 /** Failures that mean "this account has no room right now", besides the usage_limit class. */
 const CAPACITY_CODES: ReadonlySet<string> = new Set([
@@ -40,11 +36,6 @@ const CAPACITY_CODES: ReadonlySet<string> = new Set([
 ]);
 /** A cancelled or unpaid Claude plan: its token still looks valid, but every turn fails. */
 const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;
-/** The provider cannot serve the model at all: removed, or refused by the account's data policy. */
-const UNROUTABLE_MODEL_ERROR =
-  /\b0 endpoints out of\b|\bNo endpoints\b|\bModel (?:(?:is )?unavailable|is not available in your country)\b/i;
-/** Neither heals within minutes, and each retry costs the orchestrator a failed worker. */
-const UNROUTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** A limit without a reported reset benches the instance this long. */
 const LIMIT_COOLDOWN_MS = 30 * 60_000;
 /** No capacity is usually short-lived. */
@@ -134,61 +125,6 @@ export function autoFailoverPlan(input: {
   };
 }
 
-/**
- * Which pool of a delegated worker that just hit a limit stays benched, and until when, so the
- * next delegate_task from an Auto thread picks another worker. Null for other threads and other
- * failures.
- */
-export function autoWorkerBench(input: {
-  readonly shell: OrchestrationV2ThreadShell;
-  readonly runId: RunId;
-  readonly provider: ServerProvider | undefined;
-  readonly model: string;
-  readonly nowMs: number;
-}): { readonly untilMs: number; readonly pool: string } | null {
-  const { shell, provider, model, nowMs } = input;
-  if (
-    shell.latestRunId !== input.runId ||
-    !isDelegatedAppThread(shell) ||
-    provider === undefined ||
-    !AUTO_WORKER_DRIVERS.has(provider.driver)
-  )
-    return null;
-  const limited =
-    shell.lastErrorClass === "usage_limit" || LAPSED_PLAN_ERROR.test(shell.lastError ?? "");
-  const error = shell.lastError ?? "";
-  if (!limited && !CAPACITY_CODES.has(shell.lastErrorCode ?? "")) {
-    return shell.lastErrorCode === "provider.no-route" || UNROUTABLE_MODEL_ERROR.test(error)
-      ? { untilMs: nowMs + UNROUTABLE_COOLDOWN_MS, pool: model }
-      : null;
-  }
-  // No capacity stays with the model; a Claude limit can cover the whole login, orchestrators too.
-  if (!limited) {
-    return {
-      untilMs: nowMs + CAPACITY_COOLDOWN_MS,
-      pool: autoWorkerBenchPool(provider.driver, model, error),
-    };
-  }
-  const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
-  return {
-    untilMs:
-      Number.isFinite(resetMs) && resetMs > nowMs
-        ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
-        : nowMs + LIMIT_COOLDOWN_MS,
-    // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
-    pool:
-      shell.lastErrorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
-        ? autoBenchPool(
-            provider,
-            model,
-            nowMs,
-            Number.isFinite(resetMs) ? resetMs : undefined,
-            error,
-          )
-        : autoWorkerBenchPool(provider.driver, model, error),
-  };
-}
-
 /** The Auto level whose orchestrator is closest to a hand-picked model. */
 function impliedAutoLevel(model: string): "low" | "medium" | "high" {
   if (/astra/i.test(model)) return "high";
@@ -215,6 +151,9 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const fallbackBridge = yield* Effect.serviceOption(
+    WorkerModelFallbackService.WorkerModelFallbackBridge,
+  );
   const path = yield* Path.Path;
   configureAutoRoutingState(
     path.join(stateDir, "auto-routing.json"),
@@ -232,6 +171,30 @@ export const make = Effect.gen(function* () {
       const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
       const failed = providers.find((p) => p.instanceId === failedInstanceId);
       if (plan === null) {
+        // A worker that already continued on another model benched its failed pool then. The
+        // later failure is the replacement's, so bench that one instead of the original again.
+        const replacement =
+          shell.latestRunId === runId && Option.isSome(fallbackBridge)
+            ? yield* fallbackBridge.value.take(runId)
+            : undefined;
+        if (replacement !== undefined) {
+          const bench =
+            failed === undefined
+              ? null
+              : workerBench({
+                  provider: failed,
+                  model: replacement.replacementModel,
+                  nowMs,
+                  failure: {
+                    errorClass: shell.lastErrorClass,
+                    errorCode: shell.lastErrorCode,
+                    error: shell.lastError,
+                    resetAt: shell.usageLimitResetAt,
+                  },
+                });
+          if (bench !== null) markAutoCooldown(failedInstanceId, bench.untilMs, bench.pool);
+          return;
+        }
         const bench = autoWorkerBench({
           shell,
           runId,
