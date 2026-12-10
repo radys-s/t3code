@@ -779,3 +779,25 @@ step. No code change: it is the per-instance setting.
 
 **Next.** Compare tokens per lead turn over a few days; go to 150k only if summaries stay
 good enough to resume from.
+
+## 2026-12-10 — Worker retry: a failed free worker continues on another free model
+
+**Why.** Free workers died mid-task on provider limits (three of five that day), and the
+lead paid to re-brief or finish each piece.
+
+**What.** When an OpenCode execution of a delegated Auto worker fails, the adapter asks an
+optional `WorkerModelFallback` service once per turn. The server benches the failed pool
+(same cooldown rules as failover, now shared in `AutoWorkerBench`), picks another free model
+on the same instance with the delegation picker, switches the native session to it and sends
+a short "continue, do not redo finished steps" message instead of the brief. A Stop during
+the decision ends the turn as interrupted; if the retry fails too, failover benches the
+replacement. The next turn switches the session back to its own model.
+
+**Proof.** Adapter fallback tests 8/8 (2 fail with the fix reverted), adapter suite 218,
+fallback service 11, failover 22; changed-file tests 2820 pass.
+
+**Didn't work.** Free and Hydrogen reviews could not run: every free pool was capped or
+geo-blocked that day, so the concurrency review was done by the lead. An end-to-end replay
+test is parked (its OpenCode transcript does not match yet).
+
+**Next.** Rebuild the AppImage; watch the logs for "worker model fallback" on a real limit.
