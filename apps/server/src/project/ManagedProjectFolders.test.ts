@@ -456,11 +456,8 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           path.join(first.workspaceRoot, "README.md"),
         );
         assert.include(readme, "# Pinball Stats");
-        assert.include(readme, `src="assets/icon.svg"`);
-        const icon = yield* fileSystem.readFileString(
-          path.join(first.workspaceRoot, "assets", "icon.svg"),
-        );
-        assert.include(icon, ">PS</text>");
+        assert.notInclude(readme, "<img");
+        assert.isFalse(yield* fileSystem.exists(path.join(first.workspaceRoot, "assets")));
         assert.equal(
           yield* gitOutput(first.workspaceRoot, ["log", "--format=%s"]),
           "Initial commit",

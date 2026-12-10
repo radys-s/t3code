@@ -142,66 +142,10 @@ const folderWords = (text: string) =>
     .slice(0, 48)
     .replace(/-+$/, "");
 
-const ICON_BACKGROUNDS = [
-  "#dc2626",
-  "#ea580c",
-  "#d97706",
-  "#16a34a",
-  "#059669",
-  "#0d9488",
-  "#0891b2",
-  "#0284c7",
-  "#2563eb",
-  "#4f46e5",
-  "#7c3aed",
-  "#9333ea",
-  "#c026d3",
-  "#db2777",
-  "#e11d48",
-] as const;
-
 const MAX_NAMED_FOLDER_ATTEMPTS = 100;
 
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-// ProjectFaviconResolver finds assets/icon.svg on every clone.
-function namedProjectIconSvg(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const initials =
-    words
-      .slice(0, 2)
-      .map((word) => Array.from(word)[0] ?? "")
-      .join("")
-      .toUpperCase() ||
-    Array.from(name.trim())[0] ||
-    "?";
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  const background = ICON_BACKGROUNDS[hash % ICON_BACKGROUNDS.length];
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
-    `  <rect width="64" height="64" rx="14" fill="${background}"/>`,
-    `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="${initials.length > 1 ? 26 : 32}" font-weight="600" fill="#ffffff">${escapeXml(initials)}</text>`,
-    `</svg>`,
-    "",
-  ].join("\n");
-}
-
 function namedProjectReadme(name: string): string {
-  return [
-    `<img src="assets/icon.svg" width="64" height="64" alt="">`,
-    "",
-    `# ${name}`,
-    "",
-    "Created in [T3 Code](https://t3.codes).",
-    "",
-  ].join("\n");
+  return [`# ${name}`, "", "Created in [T3 Code](https://t3.codes).", ""].join("\n");
 }
 
 function describeCommitFailure(stderr: string): string {
@@ -439,17 +383,12 @@ const make = Effect.gen(function* () {
       timeoutMs: 10_000,
     });
     yield* fileSystem.writeFileString(path.join(cwd, "README.md"), namedProjectReadme(name));
-    yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
-    yield* fileSystem.writeFileString(
-      path.join(cwd, "assets", "icon.svg"),
-      namedProjectIconSvg(name),
-    );
-    // Force explicit filenames so global ignore rules cannot drop them, and keep
-    // core.safecrlf=true from refusing the LF files under CRLF conversion.
+    // Force the explicit filename so global ignore rules cannot drop it, and keep
+    // core.safecrlf=true from refusing the LF file under CRLF conversion.
     yield* git.execute({
       operation: "ManagedProjectFolders.add",
       cwd,
-      args: ["-c", "core.safecrlf=false", "add", "--force", "--", "README.md", "assets/icon.svg"],
+      args: ["-c", "core.safecrlf=false", "add", "--force", "--", "README.md"],
       timeoutMs: 10_000,
     });
     return yield* git
