@@ -3640,7 +3640,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           "opencode/mimo-v2.6-flash-free",
           "opencode/mimo-v2.6-flash-free",
           "opencode/mimo-v2.6-flash-free",
-          "gemini-4-hydrogen",
+          "opencode/mimo-v2.6-flash-free",
         ],
       );
       assert.isTrue(Exit.isFailure(mismatch));
@@ -3648,6 +3648,102 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.include(Cause.pretty(mismatch.cause), "uses driver opencode, not antigravity");
       }
     }),
+  );
+
+  it.effect(
+    "an Auto thread with no target takes a free worker, and Hydrogen where the project switches them off",
+    () =>
+      Effect.gen(function* () {
+        const opencodeId = ProviderInstanceId.make("opencode");
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        let opencodeOn = true;
+        const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
+        const freeModels = [
+          {
+            slug: "opencode/mimo-v2.6-flash-free",
+            name: "opencode/mimo-v2.6-flash-free",
+            isCustom: false,
+            capabilities: null,
+          },
+        ];
+        const delegate = (target: OrchestratorMcpTarget | undefined) =>
+          Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* service
+              .delegateTask(scope, {
+                task: "Write the tests.",
+                ...(target === undefined ? {} : { target }),
+                mode: "async",
+                clientRequestId: `delegate-auto-notarget-${dispatched.length}`,
+              })
+              .pipe(Effect.exit);
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorService.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    Layer.mock(ThreadManagementService.ThreadManagementService)({
+                      hasReceipt: () => Effect.succeed(false),
+                      getThreadRecords: () =>
+                        Effect.succeed(
+                          parentProjection([], {
+                            instanceId: codexInstanceId,
+                            model: "gpt-5.4",
+                            options: [{ id: "auto", value: "medium" }],
+                          }),
+                        ),
+                      isProviderInstanceEnabledForProject: ({ instanceId }) =>
+                        Effect.succeed(instanceId === opencodeId ? opencodeOn : true),
+                      dispatch: (command: unknown) => {
+                        dispatched.push(command as (typeof dispatched)[number]);
+                        return Effect.die("stop after dispatch");
+                      },
+                    }),
+                    ServerSettings.layerTest(),
+                    providerRegistryLayer([
+                      providerSnapshot({
+                        instanceId: codexInstanceId,
+                        driver: ProviderDriverKind.make("codex"),
+                        model: "gpt-5.4",
+                      }),
+                      {
+                        ...providerSnapshot({
+                          instanceId: opencodeId,
+                          driver: ProviderDriverKind.make("opencode"),
+                        }),
+                        models: freeModels,
+                      },
+                      providerSnapshot({
+                        instanceId: antigravityId,
+                        driver: ProviderDriverKind.make("antigravity"),
+                        model: "gemini-4-hydrogen",
+                      }),
+                    ]),
+                    adapterRegistryLayer([codexInstanceId, opencodeId, antigravityId]),
+                    Layer.mock(ProjectService.ProjectService)({
+                      getById: () => Effect.succeedNone,
+                    }),
+                    Layer.mock(SecretRequests.SecretRequests)({}),
+                    Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                    Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+        clearAutoCooldowns();
+        yield* delegate(undefined);
+        opencodeOn = false;
+        yield* delegate(undefined);
+        clearAutoCooldowns();
+        assert.deepEqual(
+          dispatched.map((command) => command.modelSelection?.model),
+          ["opencode/mimo-v2.6-flash-free", "gemini-4-hydrogen"],
+        );
+      }),
   );
 
   it.effect("an Auto thread re-probes a worker whose last check failed after a ready one", () =>

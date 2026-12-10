@@ -1785,9 +1785,9 @@ const make = Effect.gen(function* () {
 
   /**
    * The worker an Auto thread's delegated task runs on: a named worker out of budget or benched
-   * moves to the one with the most budget left, and no target picks the private-code worker.
-   * Claude works only for a Super thread, also as the stand-in when a free pool is empty. Codex,
-   * Opus and Fable targets pass through so the refusal below names the fix.
+   * moves to the one with the most budget left, and no target picks a free worker, then the
+   * private-code worker. Claude works only for a Super thread, also as the stand-in when a free
+   * pool is empty. Codex, Opus and Fable targets pass through so the refusal below names the fix.
    */
   const AUTO_ORCHESTRATOR_REFUSAL =
     "Auto threads keep Codex and Claude models as orchestrators. Delegate to a worker: opencode free models or antigravity gemini-4-hydrogen; the auto skill says which code each may get. Claude Sonnet, Haiku and Opus and Codex GPT work only with the Super switch on, at Auto High; Fable never does. If no worker can do it, do the piece yourself.";
@@ -1932,7 +1932,13 @@ const make = Effect.gen(function* () {
         : { instanceId: target.providerInstanceId }),
       ...(target?.model === undefined ? {} : { model: target.model }),
     };
+    // Free workers are the default; a project that switches them off falls through to Hydrogen.
+    const untargeted =
+      target?.providerInstanceId === undefined &&
+      target?.driverKind === undefined &&
+      target?.model === undefined;
     const pick =
+      (untargeted ? pickFrom(healthy, "opencode", {}) : null) ??
       pickFrom(healthy, driver, wanted) ??
       (driver === "claudeAgent" || !superParent ? null : pickFrom(healthy, "claudeAgent", {})) ??
       pickFrom(retained, driver, wanted);
