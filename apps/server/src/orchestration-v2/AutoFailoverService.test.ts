@@ -368,6 +368,19 @@ describe("autoWorkerBench", () => {
     expect(bench(account, provider("opencode"), model)?.pool).toBe("openrouter");
   });
 
+  it("benches only the OpenCode model refused in the worker's country", () => {
+    const model = "opencode/tinsel-alpha-free";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.auth",
+      lastError: "This model is not available in your country",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
+    });
+  });
+
   it("benches a model its provider cannot serve", () => {
     const model = "openrouter/baidu/ernie-5.5-flash-preview:free";
     const refused = worker({

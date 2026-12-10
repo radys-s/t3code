@@ -42,7 +42,7 @@ const CAPACITY_CODES: ReadonlySet<string> = new Set([
 const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;
 /** The provider cannot serve the model at all: removed, or refused by the account's data policy. */
 const UNROUTABLE_MODEL_ERROR =
-  /\b0 endpoints out of\b|\bNo endpoints\b|\bModel (?:is )?unavailable\b/i;
+  /\b0 endpoints out of\b|\bNo endpoints\b|\bModel (?:(?:is )?unavailable|is not available in your country)\b/i;
 /** Neither heals within minutes, and each retry costs the orchestrator a failed worker. */
 const UNROUTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** A limit without a reported reset benches the instance this long. */
