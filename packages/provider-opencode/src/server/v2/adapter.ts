@@ -688,7 +688,7 @@ const claudeUsageLimit = (message: string | undefined) =>
 // OpenRouter counts free-model requests per UTC day and its 429 names no reset.
 const openRouterDailyCapResetAt = (message: string | undefined, nowMs: number) =>
   message !== undefined && /\bfree-models-per-day\b/.test(message)
-    ? new Date((Math.floor(nowMs / 86_400_000) + 1) * 86_400_000).toISOString()
+    ? DateTime.formatIso(DateTime.makeUnsafe((Math.floor(nowMs / 86_400_000) + 1) * 86_400_000))
     : null;
 
 // OpenCode types an empty balance as provider.quota too, but it answers
