@@ -966,12 +966,7 @@ export interface AutoWorkerPick {
   readonly model: string;
 }
 
-/**
- * Which worker a delegated task from an Auto thread runs on: as named while it has budget, else
- * the same driver's model with the most room (OpenRouter free before Zen free, the other Antigravity
- * account, the Claude login furthest ahead of its weekly pace). With no target, the private-code
- * worker with the most room. Null when nothing has room.
- */
+/** Prefer the requested worker while its quota and privacy settings allow it. */
 export function pickAutoWorker(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The worker driver to pick from; defaults to the requested instance's, else Antigravity. */
@@ -982,9 +977,13 @@ export function pickAutoWorker(input: {
   readonly now: number;
   readonly turnsToday: (instanceId: string, pool: string) => number;
   readonly blocked: (instanceId: string, pool: string) => boolean;
+  /** A retry never runs the model that just failed. */
+  readonly excludeModel?: string;
+  /** A retry stays on the instance that ran the failed task. */
+  readonly onlyInstanceId?: string;
 }): AutoWorkerPick | null {
   const requestedProvider = input.providers.find(
-    (provider) => provider.instanceId === input.requested?.instanceId,
+    (provider) => provider.instanceId === (input.onlyInstanceId ?? input.requested?.instanceId),
   );
   const driver = input.driver ?? requestedProvider?.driver ?? "antigravity";
   if (!AUTO_WORKER_DRIVERS.has(driver)) return null;
@@ -996,12 +995,17 @@ export function pickAutoWorker(input: {
         ? CLAUDE_WORKER_MODELS[0]
         : undefined);
   const candidates = input.providers
-    .filter((provider) => provider.driver === driver)
+    .filter(
+      (provider) =>
+        provider.driver === driver &&
+        (input.onlyInstanceId === undefined || provider.instanceId === input.onlyInstanceId),
+    )
     .flatMap((provider) =>
       provider.models
         .map((model) => model.slug)
         .filter(
           (slug) =>
+            slug !== input.excludeModel &&
             isWorkerModel(provider, slug, wantedModel, input.swarm === true) &&
             usable(provider, slug, input.now),
         )

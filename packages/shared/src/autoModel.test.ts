@@ -1452,6 +1452,44 @@ describe("pickAutoWorker", () => {
     ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
   });
 
+  it("keeps a retry on its instance and off the model that failed", () => {
+    const failed = "opencode/deepseek-v4.1-flash-free";
+    const other = "opencode/hy4-flash-free";
+    const providers = [
+      opencodeProvider("first", [failed, other]),
+      opencodeProvider("second", [other]),
+    ];
+    const input = {
+      providers,
+      requested: { instanceId: "first", model: failed },
+      now,
+      blocked: never,
+    };
+    // As named, the failed model runs on its own instance.
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({}) })).toEqual({
+      instanceId: "first",
+      model: failed,
+    });
+    // A retry skips it, takes the other model there, and never moves to the second instance.
+    expect(
+      pickAutoWorker({
+        ...input,
+        excludeModel: failed,
+        onlyInstanceId: "first",
+        turnsToday: turnsFrom({}),
+      }),
+    ).toEqual({ instanceId: "first", model: other });
+    // With that instance out of budget the retry stops instead of spilling over.
+    expect(
+      pickAutoWorker({
+        ...input,
+        excludeModel: failed,
+        onlyInstanceId: "first",
+        turnsToday: turnsFrom({ "first|opencode/hy4-flash-free": 100 }),
+      }),
+    ).toBeNull();
+  });
+
   it("picks the Antigravity account with the most Hydrogen budget left when no target is named", () => {
     const providers = [antigravityProvider("agyA"), antigravityProvider("agyB")];
     expect(

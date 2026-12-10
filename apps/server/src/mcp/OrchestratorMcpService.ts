@@ -2,7 +2,6 @@ import {
   CommandId,
   type RunId,
   idleCompactionOf,
-  isProviderAvailable,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -79,7 +78,6 @@ import {
   isSuperAutoSelection,
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
-  pickAutoWorker,
   pickSuperWorker,
   superWorkerHasRoom,
 } from "@t3tools/shared/autoModel";
@@ -111,6 +109,11 @@ import {
   isAutoCoolingDown,
   recordAutoWorkerTurn,
 } from "../orchestration-v2/AutoCooldown.ts";
+import {
+  loadLocalWorkerPool,
+  pickLocalWorker,
+  providerConstraints,
+} from "../orchestration-v2/AutoWorkerSelection.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -493,33 +496,6 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
-
-function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -1890,42 +1866,14 @@ const make = Effect.gen(function* () {
     ) {
       return target;
     }
-    const adapterIds = yield* loadOrchestrationCapableInstanceIds();
-    const healthy: Array<ServerProvider> = [];
-    // One failed check after a ready one is often transient: dispatch re-probes it before refusing.
-    const retained: Array<ServerProvider> = [];
-    const enabledDrivers = new Set<string>();
-    for (const provider of providers) {
-      if (
-        !AUTO_WORKER_DRIVERS.has(provider.driver) ||
-        !(yield* threadManagement.isProviderInstanceEnabledForProject({
-          projectId,
-          instanceId: provider.instanceId,
-        }))
-      ) {
-        continue;
-      }
-      enabledDrivers.add(provider.driver);
-      const hasAdapter = adapterIds.has(provider.instanceId);
-      if (providerConstraints(provider, hasAdapter).length === 0) healthy.push(provider);
-      else if (provider.modelsRetained === true && hasAdapter) retained.push(provider);
-    }
+    const pool = yield* loadLocalWorkerPool({
+      providers,
+      adapterIds: yield* loadOrchestrationCapableInstanceIds(),
+      projectId,
+      isEnabledForProject: (input) => threadManagement.isProviderInstanceEnabledForProject(input),
+    });
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const swarm = isSwarmAutoSelection(parent.thread.modelSelection);
-    const pickFrom = (
-      candidates: ReadonlyArray<ServerProvider>,
-      pickDriver: string,
-      requested: { readonly instanceId?: string; readonly model?: string },
-    ) =>
-      pickAutoWorker({
-        providers: candidates,
-        driver: pickDriver,
-        requested,
-        swarm,
-        now,
-        turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
-        blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
-      });
     const wanted = {
       ...(target?.providerInstanceId === undefined
         ? {}
@@ -1937,15 +1885,21 @@ const make = Effect.gen(function* () {
       target?.providerInstanceId === undefined &&
       target?.driverKind === undefined &&
       target?.model === undefined;
-    const pick =
-      (untargeted ? pickFrom(healthy, "opencode", {}) : null) ??
-      pickFrom(healthy, driver, wanted) ??
-      (driver === "claudeAgent" || !superParent ? null : pickFrom(healthy, "claudeAgent", {})) ??
-      pickFrom(retained, driver, wanted);
+    const pick = pickLocalWorker({
+      pool,
+      driver,
+      requested: wanted,
+      swarm,
+      superParent,
+      untargeted,
+      now,
+      turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+      blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+    });
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",
-        enabledDrivers.has(driver)
+        pool.enabledDrivers.has(driver)
           ? "Every Auto worker is out of today's budget or at a limit. Do the piece yourself."
           : `No ${driver} worker is enabled in this project. Do the piece yourself.`,
       );
