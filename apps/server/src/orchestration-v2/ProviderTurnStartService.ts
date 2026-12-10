@@ -1,4 +1,8 @@
-import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
+import {
+  isProviderDriverEnabledForProject,
+  ProviderDriverKind,
+  WORKSPACE_MISSING_ERROR_CODE,
+} from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
@@ -437,6 +441,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const loadSkillRouteNote = yield* makeSkillRouteNoteLoader;
     const projects = yield* ProjectService.ProjectService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2499,17 +2504,25 @@ export const layer: Layer.Layer<
         providerMessage.creationSource !== "server" &&
         providerMessage.scheduledTaskId === undefined &&
         run.outputSchema === undefined;
+      const freeWorkers =
+        autoLevel !== undefined && taskTurn
+          ? isProviderDriverEnabledForProject(
+              yield* serverSettings.getSettings.pipe(Effect.orDie),
+              projection.thread.projectId,
+              ProviderDriverKind.make("opencode"),
+            )
+          : false;
       const planning = [
         // Claude loads the Auto prompt at launch, but its frozen system prompt cannot follow
         // level or switch changes, so those ride here; other drivers get the whole brief here.
         autoLevel !== undefined && taskTurn
           ? session.driver === "claudeAgent"
-            ? (autoStateNote(run.modelSelection) ?? "")
-            : autoOrchestratorNote(
-                autoLevel,
-                isSwarmAutoSelection(run.modelSelection),
-                isSuperAutoSelection(run.modelSelection),
-              )
+            ? (autoStateNote(run.modelSelection, freeWorkers) ?? "")
+            : autoOrchestratorNote(autoLevel, {
+                swarm: isSwarmAutoSelection(run.modelSelection),
+                strong: isSuperAutoSelection(run.modelSelection),
+                freeWorkers,
+              })
           : "",
         // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
         autoLevel === "high" &&

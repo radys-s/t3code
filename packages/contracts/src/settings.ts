@@ -50,6 +50,7 @@ import {
   PreviewZoomFactor,
 } from "./preview.ts";
 import {
+  defaultInstanceIdForDriver,
   ProviderInstanceConfig,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -1756,6 +1757,22 @@ export const resolveProjectProviderInstanceEnabled = (
   return instanceConfig !== undefined
     ? resolveProviderInstanceEnabled(instanceConfig)
     : isUnconfiguredDefaultInstanceEnabled(instanceId);
+};
+
+/** Whether a project leaves any instance of `driver` on, the driver's unconfigured default included. */
+export const isProviderDriverEnabledForProject = (
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  driver: ProviderDriverKind,
+): boolean => {
+  const defaultId = defaultInstanceIdForDriver(driver);
+  const configured = Object.entries(settings.providerInstances)
+    .filter(([, instance]) => instance.driver === driver)
+    .map(([instanceId]) => ProviderInstanceId.make(instanceId));
+  return [
+    ...(Object.hasOwn(settings.providerInstances, defaultId) ? [] : [defaultId]),
+    ...configured,
+  ].some((instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId));
 };
 
 /** The text generator a selection names, if any; it takes precedence over a provider instance. */

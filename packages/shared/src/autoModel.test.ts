@@ -1808,21 +1808,29 @@ describe("Auto switches", () => {
 
     const both = route("high", "auto swarm", strong);
     expect([isSwarmAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
-    expect(autoStateNote(both)).toContain("Auto workers: swarm.");
-    expect(autoStateNote(both)).toContain("Auto workers: super.");
-    expect(autoStateNote(route("high", "fix it"))).toBe(
+    expect(autoStateNote(both, true)).toContain("Auto workers: swarm.");
+    expect(autoStateNote(both, true)).toContain("Auto workers: super.");
+    expect(autoStateNote(route("high", "fix it"), true)).toBe(
       "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
+        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
         "These Auto lines replace any earlier ones, including those in your system prompt.\n\n" +
         AUTO_REPLY_NOTE,
     );
     expect(
-      autoStateNote({
-        instanceId: ProviderInstanceId.make("claudeAuto"),
-        model: "claude-opus-5-5",
-      }),
+      autoStateNote(
+        {
+          instanceId: ProviderInstanceId.make("claudeAuto"),
+          model: "claude-opus-5-5",
+        },
+        true,
+      ),
     ).toBeUndefined();
-    expect(autoOrchestratorNote("high", false, true)).toContain("Auto workers: super.");
-    expect(autoOrchestratorNote("medium", false, true)).not.toContain("Auto workers: super.");
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: true, freeWorkers: true }),
+    ).toContain("Auto workers: super.");
+    expect(
+      autoOrchestratorNote("medium", { swarm: false, strong: true, freeWorkers: true }),
+    ).not.toContain("Auto workers: super.");
 
     const switched = resolveAutoModelSelection({
       selection: {
@@ -1968,7 +1976,9 @@ describe("Auto switches", () => {
 
   it("tells a swarm's orchestrator to hand everything to many free workers", () => {
     const workers = (level: "low" | "medium" | "high", swarm: boolean) =>
-      /at most (\d+) at once/.exec(autoOrchestratorNote(level, swarm))?.[1];
+      /at most (\d+) at once/.exec(
+        autoOrchestratorNote(level, { swarm, strong: false, freeWorkers: true }),
+      )?.[1];
     expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
       "2",
       "4",
@@ -1979,14 +1989,57 @@ describe("Auto switches", () => {
       "6",
       "10",
     ]);
-    const note = autoOrchestratorNote("medium", true);
+    const note = autoOrchestratorNote("medium", {
+      swarm: true,
+      strong: false,
+      freeWorkers: true,
+    });
     expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
     expect(note).toContain("Run up to 6 workers at once");
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
-    expect(autoOrchestratorNote("medium")).toContain(
-      "Give free workers every checkable piece the auto skill allows them",
+    expect(
+      autoOrchestratorNote("medium", { swarm: false, strong: false, freeWorkers: true }),
+    ).toContain("Free workers first:");
+  });
+
+  it("puts free workers first in the state note only where they are on, and drops a swarm where they are off", () => {
+    const routed = (...on: ReadonlyArray<string>): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("claudeAuto"),
+      model: "claude-fable-5-2",
+      options: [{ id: "auto", value: "high" }, ...on.map((id) => ({ id, value: true }))],
+    });
+    expect(autoStateNote(routed(), true)).toContain(
+      "Auto workers: normal. Swarm and Super are off.",
     );
+    expect(autoStateNote(routed(), true)).toContain("Free workers first:");
+    expect(autoStateNote(routed(), true)).toContain("Run up to 6 workers at once");
+    expect(autoStateNote(routed(), false)).toContain(
+      "Free workers are switched off in this project",
+    );
+    expect(autoStateNote(routed(), false)).not.toContain("Free workers first:");
+    expect(autoStateNote(routed("autoSwarm"), true)).toContain("Auto workers: swarm.");
+    expect(autoStateNote(routed("autoSwarm"), true)).not.toContain("Free workers first:");
+    expect(autoStateNote(routed("autoSwarm"), false)).not.toContain("Auto workers: swarm.");
+    expect(autoStateNote(routed("autoSwarm"), false)).toContain(
+      "Free workers are switched off in this project",
+    );
+    expect(autoStateNote(routed("autoSuper"), true)).toContain("Auto workers: super.");
+    expect(autoStateNote(routed("autoSuper"), true)).toContain("Free workers first:");
+  });
+
+  it("puts free workers first in the orchestrator note only where they are on, and caps it by a swarm only where they are on", () => {
+    const note = (swarm: boolean, freeWorkers: boolean) =>
+      autoOrchestratorNote("medium", { swarm, strong: false, freeWorkers });
+    expect(note(false, true)).toContain("Free workers first:");
+    expect(note(false, true)).toContain("Run up to 4 workers at once");
+    expect(note(false, true)).toContain("at most 4 at once");
+    expect(note(false, false)).toContain("Free workers are switched off in this project");
+    expect(note(false, false)).not.toContain("target.driverKind to opencode");
+    expect(note(true, false)).not.toContain("Auto workers: swarm.");
+    expect(note(true, false)).toContain("at most 4 at once");
+    expect(note(true, true)).toContain("Auto workers: swarm.");
+    expect(note(true, true)).toContain("at most 6 at once");
   });
 
   it("tells every Auto orchestrator, on every turn, how to reply to the user", () => {
@@ -1994,9 +2047,15 @@ describe("Auto switches", () => {
     expect(AUTO_REPLY_NOTE).toContain("question tool");
     expect(AUTO_REPLY_NOTE).toContain("at most 5 short lines");
     for (const level of ["low", "medium", "high"] as const) {
-      expect(autoStateNote(route(level, "fix it"))).toContain(AUTO_REPLY_NOTE);
+      expect(autoStateNote(route(level, "fix it"), true)).toContain(AUTO_REPLY_NOTE);
       for (const swarm of [false, true]) {
-        expect(autoOrchestratorNote(level, swarm, level === "high")).toContain(AUTO_REPLY_NOTE);
+        expect(
+          autoOrchestratorNote(level, {
+            swarm,
+            strong: level === "high",
+            freeWorkers: true,
+          }),
+        ).toContain(AUTO_REPLY_NOTE);
       }
     }
   });
@@ -2045,8 +2104,12 @@ describe("Auto switches", () => {
     // Claude workers ran on Claude W without Super (2026-12-04): Super is the only way in.
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-haiku-5-5")).toBe(true);
-    expect(autoOrchestratorNote("high")).not.toMatch(/sonnet|haiku/i);
-    expect(autoOrchestratorNote("high", false, true)).toContain("claude-sonnet-5-5");
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: false, freeWorkers: true }),
+    ).not.toMatch(/sonnet|haiku/i);
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: true, freeWorkers: true }),
+    ).toContain("claude-sonnet-5-5");
     expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/hy4-flash-free")).toBe(false);
   });

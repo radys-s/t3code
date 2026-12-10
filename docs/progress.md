@@ -712,3 +712,28 @@ instance gets the private instance's model, a swarm gets the open one, and an in
 says nothing counts as open.
 **Next.** Tomáš adds an OpenCode instance labelled "Swarm" (id `opencode_swarm`) whose
 `OPENCODE_CONFIG_CONTENT` allows data collection; the four work projects switch it off first.
+
+## 2026-12-09 — Free workers first in every project that leaves them on
+
+**What and why.** On 2026-12-09 Auto's free workers ran 5 turns against about 39 lead-model
+turns, with OpenRouter's 1000 daily requests barely touched; the dashboard showed Claude W
+at 204.9M tokens for the day and OpenRouter at 32.6M. The picker and the caps were fine: the
+leads did not delegate, and a `delegate_task` with no target went to Hydrogen (8 of its 10
+daily turns), not to a free model.
+
+- A `delegate_task` with no target now picks a free OpenCode worker first, and Hydrogen only
+  where the project switches OpenCode off or no free worker has room.
+- Each Auto turn note says which default applies. `Free workers first` (the project leaves
+  an OpenCode instance on): every specified piece goes to a free worker whatever its size,
+  and reading too, before the lead opens more than three files, because a lead pays again
+  for everything it has read on each later turn. `Free workers are switched off in this
+  project`: the old triggers, and no swarm note even with the Swarm switch on.
+- The default still uses only models that do not train on inputs; Swarm stays the opt-in
+  for the rest and for more workers at once.
+
+**What did not work.** A free worker on `scaledown/toolcall` produced one import line in
+forty minutes on the wiring piece; the lead cancelled it and re-briefed the tests alone.
+**Proof.** Picker test for no target with OpenCode on and off, note tests for both defaults
+with and without Swarm and Super, and the turn-start test with the project switch.
+**Next.** Restart, install the matching `auto` skill text, and compare the OpenRouter and
+Claude token counts on the dashboard over a few days.

@@ -15,6 +15,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
+  isProviderDriverEnabledForProject,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -507,6 +508,86 @@ describe("resolveProjectProviderInstanceEnabled", () => {
       },
     };
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
+  });
+});
+
+describe("isProviderDriverEnabledForProject", () => {
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const opencode = ProviderDriverKind.make("opencode");
+  const codex = ProviderDriverKind.make("codex");
+  const opencodeId = ProviderInstanceId.make("opencode");
+  const opencodeSwarmId = ProviderInstanceId.make("opencode_swarm");
+  const makeSettings = (
+    providerInstances: ServerSettings["providerInstances"],
+    projectSettingsOverrides: ServerSettings["projectSettingsOverrides"] = {},
+  ): ServerSettings => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances,
+    projectSettingsOverrides,
+  });
+  const enabledOpencode = { driver: opencode, enabled: true };
+
+  it("uses the unconfigured defaults", () => {
+    const settings = makeSettings({});
+    expect(isProviderDriverEnabledForProject(settings, null, opencode)).toBe(false);
+    expect(isProviderDriverEnabledForProject(settings, null, codex)).toBe(true);
+  });
+
+  it("is true when a configured instance is enabled", () => {
+    const settings = makeSettings({ [opencodeId]: enabledOpencode });
+    expect(isProviderDriverEnabledForProject(settings, null, opencode)).toBe(true);
+    expect(isProviderDriverEnabledForProject(settings, projectA, opencode)).toBe(true);
+  });
+
+  it("lets a project switch the only instance off", () => {
+    const settings = makeSettings(
+      { [opencodeId]: enabledOpencode },
+      {
+        [projectA]: { providerInstances: { [opencodeId]: { enabled: false } } },
+      },
+    );
+    expect(isProviderDriverEnabledForProject(settings, projectA, opencode)).toBe(false);
+    expect(isProviderDriverEnabledForProject(settings, null, opencode)).toBe(true);
+    expect(isProviderDriverEnabledForProject(settings, projectB, opencode)).toBe(true);
+  });
+
+  it("stays true until every instance of the driver is off for the project", () => {
+    const providerInstances = {
+      [opencodeId]: enabledOpencode,
+      [opencodeSwarmId]: enabledOpencode,
+    };
+    const oneOff = makeSettings(providerInstances, {
+      [projectA]: { providerInstances: { [opencodeId]: { enabled: false } } },
+    });
+    const bothOff = makeSettings(providerInstances, {
+      [projectA]: {
+        providerInstances: {
+          [opencodeId]: { enabled: false },
+          [opencodeSwarmId]: { enabled: false },
+        },
+      },
+    });
+    expect(isProviderDriverEnabledForProject(oneOff, projectA, opencode)).toBe(true);
+    expect(isProviderDriverEnabledForProject(bothOff, projectA, opencode)).toBe(false);
+  });
+
+  it("does not count instances of another driver", () => {
+    const settings = makeSettings(
+      {
+        [opencodeId]: enabledOpencode,
+        [ProviderInstanceId.make("codex")]: { driver: codex, enabled: true },
+      },
+      { [projectA]: { providerInstances: { [opencodeId]: { enabled: false } } } },
+    );
+    expect(isProviderDriverEnabledForProject(settings, projectA, opencode)).toBe(false);
+  });
+
+  it("matches instances by driver, not id", () => {
+    const settings = makeSettings({
+      [opencodeId]: { driver: codex, enabled: true },
+    });
+    expect(isProviderDriverEnabledForProject(settings, null, opencode)).toBe(false);
   });
 });
 

@@ -104,15 +104,40 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  settingsOverrides: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({
       stateDir: "/tmp/provider-turn-start-state",
       worktreesDir,
     } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest(settingsOverrides),
   );
+
+const nativeAccountCommandProjectId = ProjectId.make("project-native-account-command");
+
+const freeWorkersSettingsOverrides = (
+  freeWorkers: "on" | "project-off" | undefined,
+): Parameters<typeof ServerSettings.layerTest>[0] => {
+  if (freeWorkers === undefined) return {};
+  const opencodeInstanceId = ProviderInstanceId.make("opencode");
+  if (freeWorkers === "on") {
+    return {
+      providerInstances: { [opencodeInstanceId]: { driver: "opencode", enabled: true } },
+    };
+  }
+  return {
+    providerInstances: { [opencodeInstanceId]: { driver: "opencode", enabled: true } },
+    projectSettingsOverrides: {
+      [nativeAccountCommandProjectId]: {
+        providerInstances: { [opencodeInstanceId]: { enabled: false } },
+      },
+    },
+  };
+};
 
 function startWithMissingWorktree(
   worktreePath: string,
@@ -482,6 +507,7 @@ function makeLocalCommandHarness(input: {
   readonly autoLevel?: "high" | "medium";
   readonly adaptive?: boolean;
   readonly swarm?: boolean;
+  readonly freeWorkers?: "on" | "project-off";
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -625,7 +651,7 @@ function makeLocalCommandHarness(input: {
     thread: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
-      projectId: ProjectId.make("project-native-account-command"),
+      projectId: nativeAccountCommandProjectId,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: input.worktreePath === undefined ? null : "feature/restore",
@@ -1412,7 +1438,7 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(input.worktreesDir, freeWorkersSettingsOverrides(input.freeWorkers)),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -2914,6 +2940,7 @@ effectIt.effect.each([
     autoLevel: "medium",
     driver: "codex",
     swarm: true,
+    freeWorkers: "on",
     plan: false,
     note: true,
     mismatch: true,
@@ -2923,9 +2950,49 @@ effectIt.effect.each([
     autoLevel: "medium",
     driver: "claudeAgent",
     swarm: true,
+    freeWorkers: "on",
     plan: false,
     note: false,
     state: true,
+    mismatch: true,
+  },
+  {
+    text: "Implement pagination",
+    autoLevel: "medium",
+    driver: "claudeAgent",
+    freeWorkers: "on",
+    plan: false,
+    note: false,
+    state: true,
+    mismatch: true,
+  },
+  {
+    text: "Implement pagination",
+    autoLevel: "medium",
+    driver: "codex",
+    freeWorkers: "on",
+    plan: false,
+    note: true,
+    mismatch: true,
+  },
+  {
+    text: "Implement pagination",
+    autoLevel: "medium",
+    driver: "claudeAgent",
+    freeWorkers: "project-off",
+    swarm: true,
+    plan: false,
+    note: false,
+    state: true,
+    mismatch: true,
+  },
+  {
+    text: "Implement pagination",
+    autoLevel: "medium",
+    driver: "codex",
+    freeWorkers: "project-off",
+    plan: false,
+    note: true,
     mismatch: true,
   },
 ] as const)("sends Auto guidance only on task turns: $text, $autoLevel, $driver", (row) =>
@@ -2939,6 +3006,7 @@ effectIt.effect.each([
       ...(autoLevel === undefined ? {} : { autoLevel }),
       ...("adaptive" in row ? { adaptive: row.adaptive } : {}),
       ...("swarm" in row ? { swarm: row.swarm } : {}),
+      ...("freeWorkers" in row ? { freeWorkers: row.freeWorkers } : {}),
       sideChat: { contextRun: "delivered" },
     });
     harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
@@ -2946,9 +3014,21 @@ effectIt.effect.each([
     const turn = harness.startTurn.mock.calls[0]?.[0];
     const sent = turn?.message.text ?? "";
     const state = "state" in row;
-    expect(sent.includes("Auto workers: swarm.")).toBe((note || state) && "swarm" in row);
+    const freeWorkersOn = "freeWorkers" in row && row.freeWorkers === "on";
+    const hasAutoNote = note || state;
+    expect(sent.includes("Auto workers: swarm.")).toBe(
+      hasAutoNote && "swarm" in row && freeWorkersOn,
+    );
     expect(sent.includes(`Auto level: ${autoLevel}.\n\nAuto workers: `)).toBe(state);
-    expect(sent.includes("Auto workers: normal.")).toBe(state && !("swarm" in row));
+    expect(sent.includes("Auto workers: normal.")).toBe(
+      state && !(freeWorkersOn && "swarm" in row),
+    );
+    expect(sent.includes("Free workers first:")).toBe(
+      hasAutoNote && freeWorkersOn && !("swarm" in row),
+    );
+    expect(sent.includes("Free workers are switched off in this project")).toBe(
+      hasAutoNote && !freeWorkersOn,
+    );
     expect(sent.includes("Auto High: Before implementation")).toBe(plan);
     expect(sent.includes(`Auto level: ${autoLevel}. You are the orchestrator`)).toBe(note);
     expect(sent.includes(`Auto level: ${autoLevel}. Ask once`)).toBe(mismatch);

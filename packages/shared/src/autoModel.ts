@@ -340,10 +340,21 @@ function autoWorkerLimit(level: AutoLevel, swarm = false): number {
   return (swarm ? { low: 3, medium: 6, high: 10 } : { low: 2, medium: 4, high: 6 })[level];
 }
 
+const AUTO_LEAD_KEEPS =
+  "Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.";
+
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
-  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.`;
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. ${AUTO_LEAD_KEEPS}`;
 }
+
+/** The default where a project leaves free workers on: their daily allowance is spent first. */
+function autoFreeFirstNote(level: AutoLevel): string {
+  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${AUTO_LEAD_KEEPS}`;
+}
+
+const AUTO_FREE_WORKERS_OFF_NOTE =
+  "Free workers are switched off in this project: never target opencode here.";
 
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
 export const AUTO_SUPER_WORKER_LIMIT = 2;
@@ -358,16 +369,22 @@ export const AUTO_REPLY_NOTE =
  * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system
  * prompt at session start and at each compaction, so what can change mid-thread rides on the turn.
  */
-export function autoStateNote(selection: ModelSelection | null | undefined): string | undefined {
+export function autoStateNote(
+  selection: ModelSelection | null | undefined,
+  /** Whether the thread's project leaves a free worker instance on. */
+  freeWorkers: boolean,
+): string | undefined {
   const level = stampedLevel(selection);
   if (level === undefined) return undefined;
+  const swarm = freeWorkers && isSwarmAutoSelection(selection);
   const switches = [
-    ...(isSwarmAutoSelection(selection) ? [autoSwarmNote(level)] : []),
+    ...(swarm ? [autoSwarmNote(level)] : []),
     ...(isSuperAutoSelection(selection) ? [AUTO_SUPER_NOTE] : []),
   ];
   return [
     `Auto level: ${level}.`,
     ...(switches.length > 0 ? switches : ["Auto workers: normal. Swarm and Super are off."]),
+    ...(swarm ? [] : [freeWorkers ? autoFreeFirstNote(level) : AUTO_FREE_WORKERS_OFF_NOTE]),
     "These Auto lines replace any earlier ones, including those in your system prompt.",
     AUTO_REPLY_NOTE,
   ].join("\n\n");
@@ -402,7 +419,11 @@ export function isAutoModelSelection(selection: ModelSelection | null | undefine
  * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
  * file at launch (every driver except Claude). Kept short: it rides on every task turn.
  */
-export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = false): string {
+export function autoOrchestratorNote(
+  level: AutoLevel,
+  input: { readonly swarm: boolean; readonly strong: boolean; readonly freeWorkers: boolean },
+): string {
+  const swarm = input.freeWorkers && input.swarm;
   const workers = autoWorkerLimit(level, swarm);
   return [
     `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
@@ -410,9 +431,11 @@ export function autoOrchestratorNote(level: AutoLevel, swarm = false, strong = f
     "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
     swarm
       ? autoSwarmNote(level)
-      : "Give free workers every checkable piece the auto skill allows them and any reading or research; do quick edits yourself. Use spare workers for independent tests or review.",
-    `Run independent pieces in parallel, at most ${workers} at once. Set target.driverKind to opencode for free workers or antigravity for Hydrogen; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
-    strong && level === "high"
+      : input.freeWorkers
+        ? autoFreeFirstNote(level)
+        : AUTO_FREE_WORKERS_OFF_NOTE,
+    `Run independent pieces in parallel, at most ${workers} at once. ${input.freeWorkers ? "Set target.driverKind to opencode for free workers or antigravity for Hydrogen" : "Set target.driverKind to antigravity for Hydrogen"}; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
+    input.strong && level === "high"
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
     "If an `auto` skill is installed, follow it; without one, keep private code off free models.",
