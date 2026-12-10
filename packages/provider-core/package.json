@@ -190,6 +190,10 @@
     "./server/usageLimits": {
       "types": "./src/server/usageLimits.ts",
       "import": "./src/server/usageLimits.ts"
+    },
+    "./server/WorkerModelFallback": {
+      "types": "./src/server/WorkerModelFallback.ts",
+      "import": "./src/server/WorkerModelFallback.ts"
     }
   },
   "scripts": {

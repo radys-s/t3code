@@ -107,6 +107,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import * as WorkerModelFallback from "@t3tools/provider-core/server/WorkerModelFallback";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   openCodeCodeModeHtmlRenders,
@@ -289,6 +290,11 @@ interface ActiveTurn {
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: TurnTerminal | undefined;
   awaitingStart: boolean;
+  /** Set once the turn's prompt reached OpenCode, so a fallback model has a request to continue. */
+  promptSent: boolean;
+  /** The server decides fallback once per turn; a later failure keeps the normal terminal path. */
+  fallbackTried: boolean;
+  fallbackPrompts: number;
   /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
   readonly scope: string;
   usedSubagents: boolean;
@@ -793,6 +799,12 @@ type ModelRef = ReturnType<typeof Model.Ref.make>;
 // Pre-acknowledgement IDs also establish fork/rollback boundaries.
 const turnPromptId = (sessionId: string, attemptId: string) =>
   SessionMessage.ID.make(`msg_t3_turn_${sessionId}:${attemptId}`);
+// A fallback prompt is a new message in the same session, never the failed prompt's ID again.
+const fallbackPromptId = (sessionId: string, providerTurnId: string, serial: number) =>
+  SessionMessage.ID.make(`msg_t3_turn_${sessionId}:fallback:${providerTurnId}:${serial}`);
+// The session already holds the brief and the work so far; resending the brief would redo it.
+const FALLBACK_CONTINUE_TEXT =
+  "The previous model stopped on a provider error. Continue the same task from where it stopped. Do not redo steps that already finished; check the current state first if unsure.";
 const steerPromptId = (sessionId: string, messageId: string) =>
   SessionMessage.ID.make(`msg_t3_steer_${sessionId}:${messageId}`);
 const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_t3_");
@@ -826,6 +838,15 @@ const modelRef = (
 };
 const malformedModel = (model: string) =>
   `OpenCode model '${model}' must use provider/model format`;
+const modelRefFromSlug = (slug: string) => {
+  const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(slug);
+  return parsed === null
+    ? undefined
+    : Model.Ref.make({
+        providerID: Provider.ID.make(parsed.providerID),
+        id: Model.ID.make(parsed.modelID),
+      });
+};
 // OpenCode 2 reports a session created without a variant as variant "default".
 const sameModel = (left: ModelRef, right: ModelRef | undefined) =>
   left.providerID === right?.providerID &&
@@ -881,6 +902,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+  // Optional: only deployments that let a failed worker continue elsewhere provide it.
+  const workerModelFallback = yield* Effect.serviceOption(WorkerModelFallback.WorkerModelFallback);
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
   let nativeGoalSupport: boolean | undefined;
@@ -1798,6 +1821,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       takenSentMessages: new Map(),
       heldEnd: undefined,
       awaitingStart: options.awaitingStart,
+      promptSent: false,
+      fallbackTried: false,
+      fallbackPrompts: 0,
       scope: options.scope,
       usedSubagents: false,
     });
@@ -3134,9 +3160,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const { type, message, status, response } = event.data.error;
           const readable = readableProviderErrorMessage(message, status, response?.body);
           const now = DateTime.toEpochMillis(yield* DateTime.now);
-          return yield* endExecution(state, turn, {
-            status: "failed",
-            failure: makeProviderFailure({
+          return yield* failTurn(
+            state,
+            turn,
+            makeProviderFailure({
               message: readable,
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
@@ -3146,7 +3173,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 openRouterDailyCapResetAt(readable, now) ??
                 null,
             }),
-          });
+          );
         }
         default:
           return;
@@ -3420,6 +3447,96 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, end);
     });
 
+    /**
+     * A failed worker turn may continue on the model the server picks. The service is
+     * optional; without it a failure keeps today's terminal path. One fallback per active
+     * turn, and a Stop or a newer turn wins over a decision made meanwhile.
+     */
+    const retryOnFallbackModel = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      failure: OrchestrationV2ProviderFailure,
+    ) {
+      const fallback = Option.getOrUndefined(workerModelFallback);
+      const runId = turn.input.runId;
+      if (
+        fallback === undefined ||
+        turn.fallbackTried ||
+        turn.interrupted ||
+        !turn.promptSent ||
+        runId === null
+      ) {
+        return false;
+      }
+      // Claimed before the call so a duplicate failure event cannot ask twice.
+      turn.fallbackTried = true;
+      const model = yield* fallback
+        .next({
+          instanceId,
+          threadId: turn.input.threadId,
+          runId,
+          failedModel:
+            state.model === undefined
+              ? turn.input.modelSelection.model
+              : `${state.model.providerID}/${state.model.id}`,
+          failure,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Worker model fallback failed; ending the turn.", cause).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+      if (model === null || state.active !== turn || turn.interrupted) return false;
+      const next = modelRefFromSlug(model);
+      if (next === undefined) {
+        yield* Effect.logWarning("Worker model fallback returned an unreadable model.", { model });
+        return false;
+      }
+      const sessionID = Session.ID.make(state.sessionId);
+      const switched = yield* client.session.switchModel({ sessionID, model: next }).pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not switch to the fallback model.", cause).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      if (!switched) return false;
+      state.model = next;
+      // Stop may land while switchModel is in flight; never prompt after it.
+      if (state.active !== turn || turn.interrupted) return false;
+      turn.fallbackPrompts += 1;
+      const id = fallbackPromptId(state.sessionId, turn.providerTurn.id, turn.fallbackPrompts);
+      // Ignore the failed execution's trailing events until the retry's own start arrives.
+      turn.awaitingStart = true;
+      turn.heldEnd = undefined;
+      return yield* client.session.prompt({ sessionID, id, text: FALLBACK_CONTINUE_TEXT }).pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not send the prompt on the fallback model.", cause).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+    });
+
+    const failTurn = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      failure: OrchestrationV2ProviderFailure,
+    ) {
+      if (yield* retryOnFallbackModel(state, turn, failure)) return;
+      // finishTurn ends whatever turn is active, and the decision may outlive this one.
+      if (state.active !== turn) return;
+      yield* endExecution(
+        state,
+        turn,
+        turn.interrupted ? { status: "interrupted" } : { status: "failed", failure },
+      );
+    });
+
     const endIfSettled = (state: ThreadState, turn: ActiveTurn) =>
       turn.heldEnd !== undefined && turn.steers.size === 0 && !goalHoldsTurn(state)
         ? finishTurn(state, turn.heldEnd)
@@ -3574,20 +3691,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const state = threads.get(event.sessionID);
         const turn = state?.active;
         if (state === undefined || turn === undefined || turn.awaitingStart) return;
-        return yield* endExecution(
+        if (event.executionType === "session.execution.succeeded") {
+          return yield* endExecution(state, turn, {
+            status: turn.interrupted ? "interrupted" : "completed",
+          });
+        }
+        if (event.executionType === "session.execution.interrupted") {
+          return yield* endExecution(state, turn, { status: "interrupted" });
+        }
+        return yield* failTurn(
           state,
           turn,
-          event.executionType === "session.execution.succeeded"
-            ? { status: turn.interrupted ? "interrupted" : "completed" }
-            : event.executionType === "session.execution.interrupted"
-              ? { status: "interrupted" }
-              : {
-                  status: "failed",
-                  failure: makeProviderFailure({
-                    message: "OpenCode ended the turn with an error this version cannot read.",
-                    class: "provider_error",
-                  }),
-                },
+          makeProviderFailure({
+            message: "OpenCode ended the turn with an error this version cannot read.",
+            class: "provider_error",
+          }),
         );
       }
       if (event.type === "permission.asked") {
@@ -5117,6 +5235,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;
+      turn.promptSent = true;
       return yield* client.session
         .prompt({
           sessionID,
