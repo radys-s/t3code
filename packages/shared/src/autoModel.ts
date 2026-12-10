@@ -353,8 +353,10 @@ function autoFreeFirstNote(level: AutoLevel): string {
   return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${AUTO_LEAD_KEEPS}`;
 }
 
-const AUTO_FREE_WORKERS_OFF_NOTE =
-  "Free workers are switched off in this project: never target opencode here.";
+/** A Swarm switch left on has no free workers to run here, so the note says why it is ignored. */
+function autoFreeWorkersOffNote(swarmSwitch: boolean): string {
+  return `Free workers are switched off in this project${swarmSwitch ? ", so the Swarm switch does nothing here" : ""}: never target opencode here.`;
+}
 
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
 export const AUTO_SUPER_WORKER_LIMIT = 2;
@@ -384,7 +386,13 @@ export function autoStateNote(
   return [
     `Auto level: ${level}.`,
     ...(switches.length > 0 ? switches : ["Auto workers: normal. Swarm and Super are off."]),
-    ...(swarm ? [] : [freeWorkers ? autoFreeFirstNote(level) : AUTO_FREE_WORKERS_OFF_NOTE]),
+    ...(swarm
+      ? []
+      : [
+          freeWorkers
+            ? autoFreeFirstNote(level)
+            : autoFreeWorkersOffNote(isSwarmAutoSelection(selection)),
+        ]),
     "These Auto lines replace any earlier ones, including those in your system prompt.",
     AUTO_REPLY_NOTE,
   ].join("\n\n");
@@ -433,7 +441,7 @@ export function autoOrchestratorNote(
       ? autoSwarmNote(level)
       : input.freeWorkers
         ? autoFreeFirstNote(level)
-        : AUTO_FREE_WORKERS_OFF_NOTE,
+        : autoFreeWorkersOffNote(input.swarm),
     `Run independent pieces in parallel, at most ${workers} at once. ${input.freeWorkers ? "Set target.driverKind to opencode for free workers or antigravity for Hydrogen" : "Set target.driverKind to antigravity for Hydrogen"}; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
     input.strong && level === "high"
       ? AUTO_SUPER_NOTE

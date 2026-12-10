@@ -2022,6 +2022,10 @@ describe("Auto switches", () => {
     expect(autoStateNote(routed("autoSwarm"), true)).not.toContain("Free workers first:");
     expect(autoStateNote(routed("autoSwarm"), false)).not.toContain("Auto workers: swarm.");
     expect(autoStateNote(routed("autoSwarm"), false)).toContain(
+      "so the Swarm switch does nothing here",
+    );
+    expect(autoStateNote(routed(), false)).not.toContain("Swarm switch does nothing");
+    expect(autoStateNote(routed("autoSwarm"), false)).toContain(
       "Free workers are switched off in this project",
     );
     expect(autoStateNote(routed("autoSuper"), true)).toContain("Auto workers: super.");
@@ -2037,6 +2041,8 @@ describe("Auto switches", () => {
     expect(note(false, false)).toContain("Free workers are switched off in this project");
     expect(note(false, false)).not.toContain("target.driverKind to opencode");
     expect(note(true, false)).not.toContain("Auto workers: swarm.");
+    expect(note(true, false)).toContain("so the Swarm switch does nothing here");
+    expect(note(false, false)).not.toContain("Swarm switch does nothing");
     expect(note(true, false)).toContain("at most 4 at once");
     expect(note(true, true)).toContain("Auto workers: swarm.");
     expect(note(true, true)).toContain("at most 6 at once");

@@ -534,6 +534,15 @@ describe("isProviderDriverEnabledForProject", () => {
     expect(isProviderDriverEnabledForProject(settings, null, codex)).toBe(true);
   });
 
+  it("lets a project switch the unconfigured default instance on", () => {
+    const settings = makeSettings(
+      {},
+      { [projectA]: { providerInstances: { [opencodeId]: { enabled: true } } } },
+    );
+    expect(isProviderDriverEnabledForProject(settings, projectA, opencode)).toBe(true);
+    expect(isProviderDriverEnabledForProject(settings, projectB, opencode)).toBe(false);
+  });
+
   it("is true when a configured instance is enabled", () => {
     const settings = makeSettings({ [opencodeId]: enabledOpencode });
     expect(isProviderDriverEnabledForProject(settings, null, opencode)).toBe(true);
