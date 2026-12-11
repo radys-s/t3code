@@ -26,6 +26,8 @@ import {
 import {
   admitFailover,
   autoFailoverPlan,
+  autoReplacementBench,
+  autoRunUpdateAction,
   autoWorkerBench,
   MAX_FAILOVERS_PER_HOUR,
 } from "./AutoFailoverService.ts";
@@ -419,5 +421,61 @@ describe("autoWorkerBench", () => {
     expect(
       bench(worker({ lastErrorClass: "other", lastErrorCode: null }), provider("opencode")),
     ).toBeNull();
+  });
+});
+
+describe("autoReplacementBench", () => {
+  const opencode = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: "opencode",
+    models: [],
+  } as unknown as ServerProvider;
+  const failure = {
+    errorClass: "usage_limit" as const,
+    errorCode: "api_error_429",
+    error: "Rate limit exceeded",
+    resetAt: null,
+  };
+  const replacement = {
+    replacementModel: "openrouter/recursive/flint-v1.1:free",
+    benchedPool: "opencode/hy4-flash-free",
+    benchedUntilMs: 0,
+  };
+
+  it("does not bench a replacement that never started", () => {
+    // A switch or prompt that failed never reports a replacement, so nothing is benched.
+    expect(
+      autoReplacementBench({ provider: opencode, replacement: undefined, failure, nowMs: now }),
+    ).toBeNull();
+    expect(
+      autoReplacementBench({ provider: undefined, replacement, failure, nowMs: now }),
+    ).toBeNull();
+  });
+
+  it("benches the replacement model, not the original, for the later failure", () => {
+    expect(
+      autoReplacementBench({ provider: opencode, replacement, failure, nowMs: now })?.pool,
+    ).toBe(replacement.replacementModel);
+    // The account-wide OpenRouter limit takes the shared pool.
+    expect(
+      autoReplacementBench({
+        provider: opencode,
+        replacement,
+        failure: { ...failure, error: "Rate limit exceeded: free-models-per-day" },
+        nowMs: now,
+      })?.pool,
+    ).toBe("openrouter");
+  });
+});
+
+describe("autoRunUpdateAction", () => {
+  it("releases fallback state when a run ends without a failure", () => {
+    expect(autoRunUpdateAction("completed")).toBe("release");
+    expect(autoRunUpdateAction("interrupted")).toBe("release");
+    expect(autoRunUpdateAction("cancelled")).toBe("release");
+    expect(autoRunUpdateAction("rolled_back")).toBe("release");
+    expect(autoRunUpdateAction("failed")).toBe("failover");
+    expect(autoRunUpdateAction("running")).toBe("wait");
+    expect(autoRunUpdateAction("waiting")).toBe("wait");
   });
 });

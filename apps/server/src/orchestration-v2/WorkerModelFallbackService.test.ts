@@ -137,8 +137,25 @@ describe("WorkerModelFallback", () => {
       expect(autoTurnsToday(instanceId, model!, now)).toBe(1);
       // The failover worker reads this once to bench the replacement, not the original again.
       const bridge = yield* WorkerModelFallbackBridge;
+      yield* bridge.report(runId, true);
       expect((yield* bridge.take(runId))?.replacementModel).toBe(model);
       expect(yield* bridge.take(runId)).toBeUndefined();
+    }).pipe(Effect.provide(layerBridge)),
+  );
+
+  it.effect("never benches a replacement the adapter did not start", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const handler = yield* makeNext(sources(shell(childId), autoParent()));
+      expect(yield* handler(input())).not.toBeNull();
+      const bridge = yield* WorkerModelFallbackBridge;
+      // Still pending: the switch or prompt has not gone through yet.
+      expect(yield* bridge.take(runId)).toBeUndefined();
+      expect(yield* handler(input())).not.toBeNull();
+      yield* bridge.report(runId, false);
+      expect(yield* bridge.take(runId)).toBeUndefined();
+      // Giving up releases the claim, so the run's next real failure can still retry.
+      expect(yield* handler(input())).not.toBeNull();
     }).pipe(Effect.provide(layerBridge)),
   );
 
@@ -282,5 +299,159 @@ describe("WorkerModelFallback", () => {
       const tag = yield* WorkerModelFallback.WorkerModelFallback;
       expect(yield* tag.next(input())).not.toBeNull();
     }).pipe(Effect.provide(layer), Effect.provide(layerBridge)),
+  );
+});
+
+describe("WorkerModelFallback retry scope", () => {
+  it.effect("never retries a paid model", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const failedModel = "opencode/gpt-5.5";
+      expect(
+        yield* next(
+          input({
+            failedModel,
+            failure: failure({
+              class: "provider_error",
+              code: "provider.no-route",
+              message: "Model unavailable",
+            }),
+          }),
+        ),
+      ).toBeNull();
+      expect(isAutoCoolingDown(instanceId, failedModel, now)).toBe(false);
+    }),
+  );
+
+  it.effect("follows the instance's data policy for a normal thread", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const open = provider({ dataCollection: "allow" });
+      expect(
+        yield* next(
+          input(),
+          sources(shell(childId), autoParent(), { getProviders: Effect.succeed([open]) }),
+        ),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("a normal thread never retries to a free model that trains on inputs", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const mixed = provider({
+        models: [
+          { slug: "openrouter/trainer/model:free" },
+          { slug: "opencode/hy4-flash-free" },
+        ] as unknown as ServerProvider["models"],
+      });
+      expect(
+        yield* next(
+          input({ failedModel: "opencode/mimo-v2.6-flash-free" }),
+          sources(shell(childId), autoParent(), { getProviders: Effect.succeed([mixed]) }),
+        ),
+      ).toBe("opencode/hy4-flash-free");
+    }),
+  );
+
+  it.effect("a swarm may use Zen's training free models but never OpenRouter's", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const only = provider({
+        models: [
+          { slug: "opencode/trainer-free" },
+          { slug: "openrouter/trainer/model:free" },
+        ] as unknown as ServerProvider["models"],
+      });
+      const swarmParent = autoParent({
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAuto"),
+          model: "auto-medium",
+          options: [
+            { id: "auto", value: "medium" },
+            { id: "autoSwarm", value: true },
+          ],
+        },
+      });
+      expect(
+        yield* next(
+          input({ failedModel: "opencode/hy4-flash-free" }),
+          sources(shell(childId), swarmParent, { getProviders: Effect.succeed([only]) }),
+        ),
+      ).toBe("opencode/trainer-free");
+    }),
+  );
+
+  it.effect("does not run a retained instance it cannot re-probe", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const retained = provider({ status: "error", modelsRetained: true, message: "down" });
+      expect(
+        yield* next(
+          input(),
+          sources(shell(childId), autoParent(), {
+            getProviders: Effect.succeed([retained]),
+          }),
+        ),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("a declined retry releases its claim", () =>
+    Effect.gen(function* () {
+      clearAutoCooldowns();
+      const handler = yield* makeNext(sources(shell(childId), autoParent()));
+      expect(
+        yield* handler(
+          input({ failure: failure({ class: "provider_error", code: "api_error_404" }) }),
+        ),
+      ).toBeNull();
+      // The same run may still fail for room; the first decline left nothing claimed.
+      expect(yield* handler(input())).not.toBeNull();
+    }).pipe(Effect.provide(layerBridge)),
+  );
+});
+
+describe("WorkerModelFallbackBridge", () => {
+  const replacement = {
+    replacementModel: "opencode/mimo-v2.6-flash-free",
+    benchedPool: "opencode/hy4-flash-free",
+    benchedUntilMs: now + 60_000,
+  };
+
+  it.effect("a switch that never succeeded leaves no replacement to bench", () =>
+    Effect.gen(function* () {
+      const bridge = yield* WorkerModelFallbackBridge;
+      yield* bridge.claim(runId, now);
+      yield* bridge.record(runId, replacement, now);
+      // The adapter gave up before prompting: the record is dropped, not benched.
+      yield* bridge.report(runId, false);
+      expect(yield* bridge.take(runId)).toBeUndefined();
+      // Its claim went too, so the run is not stuck for six hours.
+      expect(yield* bridge.claim(runId, now)).toBe(true);
+    }).pipe(Effect.provide(layerBridge)),
+  );
+
+  it.effect("hands a started replacement over once", () =>
+    Effect.gen(function* () {
+      const bridge = yield* WorkerModelFallbackBridge;
+      yield* bridge.claim(runId, now);
+      yield* bridge.record(runId, replacement, now);
+      yield* bridge.report(runId, true);
+      expect(yield* bridge.take(runId)).toEqual(replacement);
+      expect(yield* bridge.take(runId)).toBeUndefined();
+    }).pipe(Effect.provide(layerBridge)),
+  );
+
+  it.effect("a terminal end releases the claim and the replacement", () =>
+    Effect.gen(function* () {
+      const bridge = yield* WorkerModelFallbackBridge;
+      yield* bridge.claim(runId, now);
+      yield* bridge.record(runId, replacement, now);
+      yield* bridge.report(runId, true);
+      yield* bridge.release(runId);
+      expect(yield* bridge.take(runId)).toBeUndefined();
+      expect(yield* bridge.claim(runId, now)).toBe(true);
+    }).pipe(Effect.provide(layerBridge)),
   );
 });
