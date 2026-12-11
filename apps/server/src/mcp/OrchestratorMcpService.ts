@@ -78,6 +78,7 @@ import {
   isSuperAutoSelection,
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
+  SCHOOL_WORKER_MODEL,
   pickSuperWorker,
   superWorkerHasRoom,
 } from "@t3tools/shared/autoModel";
@@ -3174,7 +3175,7 @@ const make = Effect.gen(function* () {
           ) {
             return yield* failure(
               "invalid_request",
-              `An Auto thread's opencode workers run only free models: in a swarm any free one, otherwise these that do not train on inputs: ${[...NO_TRAINING_FREE_MODELS].join(", ")}.`,
+              `An Auto thread's opencode workers run only free models: in a swarm any free one, otherwise these that do not train on inputs: ${[...NO_TRAINING_FREE_MODELS, SCHOOL_WORKER_MODEL].join(", ")}.`,
             );
           }
           const local = (yield* loadProviders).filter((provider) => provider.driver === driverKind);

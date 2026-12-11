@@ -113,7 +113,7 @@ export function autoQuotaPool(driver: string, model: string): string {
   if (driver === "claudeAgent") return model;
   if (driver === "opencode") {
     if (isOpenRouterFreeModel(model)) return "openrouter";
-    return isOpencodeFreeModel(model) ? model : "*";
+    return isOpencodeFreeModel(model) || model === SCHOOL_WORKER_MODEL ? model : "*";
   }
   if (driver !== "antigravity") return "*";
   // Measured 2026-11-28: Hydrogen and Flash fail together with "Individual quota reached";
@@ -216,6 +216,13 @@ export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
   "openrouter/recursive/flint-v1.1:free",
   "openrouter/scaledown/toolcall:free",
 ]);
+
+/**
+ * Tomáš's school GPU server (LiteLLM over an SSH tunnel, declared in the opencode instance's
+ * OPENCODE_CONFIG_CONTENT). Nothing leaves school hardware, but students share the GPU, so Auto
+ * takes it only when no free model has room.
+ */
+export const SCHOOL_WORKER_MODEL = "school/Qwen3.8-27B";
 
 function isOpencodeFreeModel(model: string): boolean {
   // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
@@ -929,6 +936,7 @@ export function isAutoWorkerModelAllowed(
   return (
     driver !== "opencode" ||
     NO_TRAINING_FREE_MODELS.has(model) ||
+    model === SCHOOL_WORKER_MODEL ||
     (swarm && isOpencodeFreeModel(model))
   );
 }
@@ -940,6 +948,7 @@ function isWorkerModel(
   swarm: boolean,
 ): boolean {
   if (provider.driver === "opencode") {
+    if (slug === SCHOOL_WORKER_MODEL) return true;
     // An instance that lets OpenRouter keep requests, or does not say, serves only a swarm.
     if (provider.dataCollection !== "deny") return swarm && isOpencodeFreeModel(slug);
     // A swarm adds Zen's free models that train on inputs; OpenRouter's have no endpoint here.
@@ -1040,7 +1049,7 @@ export function pickAutoWorker(input: {
             model,
             pool,
             left,
-            priority: openRouter ? 1 : 0,
+            priority: openRouter ? 1 : model === SCHOOL_WORKER_MODEL ? -1 : 0,
             used,
           };
         }),

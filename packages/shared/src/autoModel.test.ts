@@ -27,6 +27,7 @@ import {
   isAutoModelSlug,
   isAutoWorkerModelAllowed,
   pickAutoWorker,
+  SCHOOL_WORKER_MODEL,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
 
@@ -1391,6 +1392,20 @@ describe("pickAutoWorker", () => {
     (instanceId: string, pool: string): number =>
       turns[`${instanceId}|${pool}`] ?? 0;
   const never = () => false;
+
+  it("takes the school server only when no free model has room", () => {
+    const providers = [opencodeProvider("free", [SCHOOL_WORKER_MODEL, "opencode/hy4-flash-free"])];
+    const pick = (blocked: (instanceId: string, pool: string) => boolean) =>
+      pickAutoWorker({ providers, driver: "opencode", now, turnsToday: () => 0, blocked });
+    expect(pick(never)).toEqual({ instanceId: "free", model: "opencode/hy4-flash-free" });
+    expect(pick((_, pool) => pool === "opencode/hy4-flash-free")).toEqual({
+      instanceId: "free",
+      model: SCHOOL_WORKER_MODEL,
+    });
+    // Its own pool: a school 429 benches only the school model, not the whole instance.
+    expect(autoQuotaPool("opencode", SCHOOL_WORKER_MODEL)).toBe(SCHOOL_WORKER_MODEL);
+    expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
+  });
 
   it("returns a named opencode model that still has budget", () => {
     const providers = [
