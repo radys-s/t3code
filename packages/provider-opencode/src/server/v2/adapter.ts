@@ -290,11 +290,12 @@ interface ActiveTurn {
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: TurnTerminal | undefined;
   awaitingStart: boolean;
-  /** Set once the turn's prompt reached OpenCode, so a fallback model has a request to continue. */
-  promptSent: boolean;
+  /** A normal submitted prompt holds a request a fallback model can continue; a resume does not. */
+  fallbackEligible: boolean;
   /** The server decides fallback once per turn; a later failure keeps the normal terminal path. */
   fallbackTried: boolean;
-  fallbackPrompts: number;
+  /** A fallback decision or model switch is in flight; Stop settles the turn without a prompt. */
+  fallbackPending: boolean;
   /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
   readonly scope: string;
   usedSubagents: boolean;
@@ -680,6 +681,10 @@ const subagentOutput = (text: string) =>
 
 const isContinuation = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
   turnInput.message.createdBy === "agent" && turnInput.message.creationSource === "provider";
+// Only a normal submitted prompt carries a request a fallback model can continue; a resume
+// or a continuation adds no request of its own.
+const canFallbackFrom = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+  turnInput.resume !== true && !isContinuation(turnInput);
 
 const wakeTurnId = (sessionId: string, attemptId: string) => `${sessionId}:wake:${attemptId}`;
 const isWakeTurn = (turn: OrchestrationV2ProviderTurn) =>
@@ -800,8 +805,9 @@ type ModelRef = ReturnType<typeof Model.Ref.make>;
 const turnPromptId = (sessionId: string, attemptId: string) =>
   SessionMessage.ID.make(`msg_t3_turn_${sessionId}:${attemptId}`);
 // A fallback prompt is a new message in the same session, never the failed prompt's ID again.
-const fallbackPromptId = (sessionId: string, providerTurnId: string, serial: number) =>
-  SessionMessage.ID.make(`msg_t3_turn_${sessionId}:fallback:${providerTurnId}:${serial}`);
+// One fallback runs per turn, so the turn id alone tells its message apart.
+const fallbackPromptId = (sessionId: string, providerTurnId: string) =>
+  SessionMessage.ID.make(`msg_t3_turn_${sessionId}:fallback:${providerTurnId}`);
 // The session already holds the brief and the work so far; resending the brief would redo it.
 const FALLBACK_CONTINUE_TEXT =
   "The previous model stopped on a provider error. Continue the same task from where it stopped. Do not redo steps that already finished; check the current state first if unsure.";
@@ -1821,9 +1827,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       takenSentMessages: new Map(),
       heldEnd: undefined,
       awaitingStart: options.awaitingStart,
-      promptSent: false,
+      fallbackEligible: false,
       fallbackTried: false,
-      fallbackPrompts: 0,
+      fallbackPending: false,
       scope: options.scope,
       usedSubagents: false,
     });
@@ -3449,8 +3455,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     /**
      * A failed worker turn may continue on the model the server picks. The service is
-     * optional; without it a failure keeps today's terminal path. One fallback per active
-     * turn, and a Stop or a newer turn wins over a decision made meanwhile.
+     * optional; without it a failure keeps today's terminal path. One fallback per turn.
+     * The decision and switch run off the event lock, so a Stop settles the turn first;
+     * every later step checks the turn is still active and never prompts after a Stop.
      */
     const retryOnFallbackModel = Effect.fnUntraced(function* (
       state: ThreadState,
@@ -3463,63 +3470,109 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         fallback === undefined ||
         turn.fallbackTried ||
         turn.interrupted ||
-        !turn.promptSent ||
+        !turn.fallbackEligible ||
         runId === null
       ) {
         return false;
       }
       // Claimed before the call so a duplicate failure event cannot ask twice.
       turn.fallbackTried = true;
-      const model = yield* fallback
-        .next({
-          instanceId,
-          threadId: turn.input.threadId,
-          runId,
-          failedModel:
-            state.model === undefined
-              ? turn.input.modelSelection.model
-              : `${state.model.providerID}/${state.model.id}`,
-          failure,
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Worker model fallback failed; ending the turn.", cause).pipe(
-              Effect.as(null),
+      turn.fallbackPending = true;
+      yield* Effect.forkIn(
+        Effect.gen(function* () {
+          const continued = yield* Effect.gen(function* () {
+            if (state.active !== turn || turn.interrupted) return false;
+            const model = yield* fallback
+              .next({
+                instanceId,
+                threadId: turn.input.threadId,
+                runId,
+                failedModel:
+                  state.model === undefined
+                    ? turn.input.modelSelection.model
+                    : `${state.model.providerID}/${state.model.id}`,
+                failure,
+              })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Worker model fallback failed; ending the turn.", cause).pipe(
+                    Effect.as(null),
+                  ),
+                ),
+              );
+            if (model === null || state.active !== turn || turn.interrupted) return false;
+            const next = modelRefFromSlug(model);
+            if (next === undefined) {
+              yield* Effect.logWarning("Worker model fallback returned an unreadable model.", {
+                model,
+              });
+              return false;
+            }
+            const sessionID = Session.ID.make(state.sessionId);
+            const switched = yield* client.session.switchModel({ sessionID, model: next }).pipe(
+              Effect.as(true),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not switch to the fallback model.", cause).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            );
+            if (!switched) return false;
+            // The native session changed even if Stop ended this turn: the next turn compares it.
+            state.model = next;
+            // Stop may land while switchModel is in flight; never prompt after it.
+            if (state.active !== turn || turn.interrupted) return false;
+            // Ignore the failed execution's trailing events until the retry's own start arrives.
+            turn.awaitingStart = true;
+            turn.heldEnd = undefined;
+            return yield* client.session
+              .prompt({
+                sessionID,
+                id: fallbackPromptId(state.sessionId, turn.providerTurn.id),
+                text: FALLBACK_CONTINUE_TEXT,
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not send the prompt on the fallback model.", cause).pipe(
+                    Effect.as(false),
+                  ),
+                ),
+              );
+          });
+          if (fallback.report !== undefined) {
+            yield* fallback
+              .report({ runId, started: continued })
+              .pipe(
+                Effect.catchCause((cause) => Effect.logWarning("Fallback report failed.", cause)),
+              );
+          }
+          if (continued) return;
+          // Same terminal as failTurn: a Stop wins, and a newer turn is never ended by this one.
+          yield* lock.withPermit(
+            Effect.suspend(() =>
+              state.active === turn
+                ? endExecution(
+                    state,
+                    turn,
+                    turn.interrupted ? { status: "interrupted" } : { status: "failed", failure },
+                  )
+                : Effect.void,
             ),
+          );
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              turn.fallbackPending = false;
+            }),
           ),
-        );
-      if (model === null || state.active !== turn || turn.interrupted) return false;
-      const next = modelRefFromSlug(model);
-      if (next === undefined) {
-        yield* Effect.logWarning("Worker model fallback returned an unreadable model.", { model });
-        return false;
-      }
-      const sessionID = Session.ID.make(state.sessionId);
-      const switched = yield* client.session.switchModel({ sessionID, model: next }).pipe(
-        Effect.as(true),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not switch to the fallback model.", cause).pipe(
-            Effect.as(false),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Worker model fallback task failed.", cause),
           ),
         ),
+        sessionScope,
       );
-      if (!switched) return false;
-      state.model = next;
-      // Stop may land while switchModel is in flight; never prompt after it.
-      if (state.active !== turn || turn.interrupted) return false;
-      turn.fallbackPrompts += 1;
-      const id = fallbackPromptId(state.sessionId, turn.providerTurn.id, turn.fallbackPrompts);
-      // Ignore the failed execution's trailing events until the retry's own start arrives.
-      turn.awaitingStart = true;
-      turn.heldEnd = undefined;
-      return yield* client.session.prompt({ sessionID, id, text: FALLBACK_CONTINUE_TEXT }).pipe(
-        Effect.as(true),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not send the prompt on the fallback model.", cause).pipe(
-            Effect.as(false),
-          ),
-        ),
-      );
+      return true;
     });
 
     const failTurn = Effect.fnUntraced(function* (
@@ -3527,6 +3580,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       failure: OrchestrationV2ProviderFailure,
     ) {
+      // A pending fallback owns this turn's terminal; a duplicate failure must not pre-empt it.
+      if (turn.fallbackPending) return;
       if (yield* retryOnFallbackModel(state, turn, failure)) return;
       // finishTurn ends whatever turn is active, and the decision may outlive this one.
       if (state.active !== turn) return;
@@ -3683,6 +3738,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = threads.get(event.sessionID)?.active;
         if (turn !== undefined) {
           turn.awaitingStart = false;
+          turn.fallbackPending = false;
           turn.heldEnd = undefined;
           return;
         }
@@ -3816,7 +3872,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (turn.awaitingStart) {
-        if (event.type === "session.execution.started") turn.awaitingStart = false;
+        if (event.type === "session.execution.started") {
+          turn.awaitingStart = false;
+          // The retry runs natively now: its own failure and Stop take the normal paths.
+          turn.fallbackPending = false;
+        }
         return;
       }
       return yield* onTurnEvent(state, turn, event);
@@ -5235,7 +5295,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;
-      turn.promptSent = true;
+      // A resume adds no request of its own, so only a normal submitted prompt can be continued.
+      turn.fallbackEligible = canFallbackFrom(turnInput);
       return yield* client.session
         .prompt({
           sessionID,
@@ -5697,6 +5758,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 yield* finishTurn(state, { status: "interrupted" });
               }),
             );
+          }
+          // A Stop while the fallback decides or switches has no execution to wait for: settle
+          // the turn now. The fallback's next step sees it ended and never sends a prompt.
+          if (!reply.value.interrupted && state.active === turn && turn.fallbackPending) {
+            if (turn.awaitingStart) markUnsettled(state);
+            yield* lock.withPermit(
+              Effect.suspend(() =>
+                state.active === turn ? finishTurn(state, { status: "interrupted" }) : Effect.void,
+              ),
+            );
+            return;
           }
           // Stop between steer executions retracts pending steers and skips any run they already started.
           if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {

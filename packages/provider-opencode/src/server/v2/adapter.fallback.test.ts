@@ -89,6 +89,25 @@ const delivered = (inboxID: string) => ({
   type: "session.inbox.delivered",
   data: { sessionID: SESSION, inboxID },
 });
+const stepStarted = (
+  assistantMessageID: string,
+  model: { readonly providerID: string; readonly id: string },
+) => ({
+  type: "session.step.started",
+  data: { sessionID: SESSION, assistantMessageID, agent: "build", model, started: 1 },
+});
+const stepEnded = (
+  assistantMessageID: string,
+  tokens: {
+    readonly input: number;
+    readonly output: number;
+    readonly reasoning: number;
+    readonly cache: { readonly read: number; readonly write: number };
+  },
+) => ({
+  type: "session.step.ended",
+  data: { sessionID: SESSION, assistantMessageID, finish: "stop", cost: 0, tokens },
+});
 
 type PromptCall = {
   readonly id: string;
@@ -100,6 +119,13 @@ type HarnessOptions = {
   readonly fallback?: (
     input: WorkerModelFallback.WorkerModelFallbackInput,
   ) => Effect.Effect<string | null>;
+  readonly report?: (input: WorkerModelFallback.WorkerModelFallbackReport) => Effect.Effect<void>;
+  /** The native session's answer to interrupt; a real idle session reports nothing interrupted. */
+  readonly interrupt?: { readonly interrupted: boolean };
+  /** Replaces the model switch, to gate or fail it. */
+  readonly switchModel?: (model: SwitchCall) => Effect.Effect<boolean>;
+  /** Replaces the prompt's reply, to hold it while native already runs the prompt. */
+  readonly prompt?: (input: PromptCall) => Effect.Effect<boolean>;
 };
 
 const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions = {}) {
@@ -154,20 +180,22 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       update: () => Effect.succeed(true),
       switchAgent: () => Effect.succeed(true),
       switchModel: ({ model }: { readonly model: typeof nativeModel }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           const call = { providerID: model.providerID, id: model.id };
           switches.push(call);
           Queue.offerUnsafe(switchCalls, call);
-          return true;
+          return options.switchModel === undefined
+            ? Effect.succeed(true)
+            : options.switchModel(call);
         }),
       instructions: { entry: { put: () => Effect.succeed(true) } },
       prompt: (input: PromptCall) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           prompts.push(input);
           Queue.offerUnsafe(promptCalls, input);
-          return true;
+          return options.prompt === undefined ? Effect.succeed(true) : options.prompt(input);
         }),
-      interrupt: () => Effect.succeed({ interrupted: true }),
+      interrupt: () => Effect.succeed(options.interrupt ?? { interrupted: true }),
       inbox: {
         cancel: () =>
           Effect.sync(() => {
@@ -214,7 +242,10 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
   const fallbackService =
     options.fallback === undefined
       ? undefined
-      : WorkerModelFallback.WorkerModelFallback.of({ next: options.fallback });
+      : WorkerModelFallback.WorkerModelFallback.of({
+          next: options.fallback,
+          ...(options.report === undefined ? {} : { report: options.report }),
+        });
   const adapter = yield* fallbackService === undefined
     ? made
     : made.pipe(Effect.provideService(WorkerModelFallback.WorkerModelFallback, fallbackService));
@@ -252,7 +283,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
   );
 
   const now = yield* DateTime.now;
-  const startTurn = () =>
+  const startTurn = (overrides: { readonly resume?: true } = {}) =>
     runtime.startTurn({
       appThread: appThread(now),
       threadId: THREAD,
@@ -271,6 +302,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       },
       modelSelection: MODEL_SELECTION,
       runtimePolicy: policy,
+      ...overrides,
     });
 
   const emit = (event: object) =>
@@ -435,6 +467,47 @@ describe("OpenCode2Adapter worker model fallback", () => {
     ),
   );
 
+  it.effect("reports the retry as started once its prompt went through", () => {
+    const reported = Deferred.makeUnsafe<WorkerModelFallback.WorkerModelFallbackReport>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          yield* Queue.take(h.promptCalls);
+          assert.deepEqual(yield* Deferred.await(reported), { runId: RUN, started: true });
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL),
+        report: (input) => Deferred.succeed(reported, input).pipe(Effect.asVoid),
+      },
+    );
+  });
+
+  it.effect("reports a retry whose switch failed as never started", () => {
+    const reported = Deferred.makeUnsafe<WorkerModelFallback.WorkerModelFallbackReport>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          assert.deepEqual(yield* Deferred.await(reported), { runId: RUN, started: false });
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "failed");
+          assert.equal((yield* h.snapshot()).prompts.length, 1);
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL),
+        switchModel: () => Effect.die(new Error("switch unavailable")),
+        report: (input) => Deferred.succeed(reported, input).pipe(Effect.asVoid),
+      },
+    );
+  });
+
   it.effect("keeps the old failure path when the server declines", () =>
     test(
       (h) =>
@@ -453,7 +526,61 @@ describe("OpenCode2Adapter worker model fallback", () => {
     ),
   );
 
-  it.effect("lets a Stop during the decision win", () => {
+  it.effect("still retries when the failure repeats while the server decides", () => {
+    const called = Deferred.makeUnsafe<void>();
+    const gate = Deferred.makeUnsafe<string | null>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          yield* Deferred.await(called);
+          yield* h.emit(failed("model unavailable"));
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          assert.isFalse(yield* Deferred.isDone(h.terminal));
+          yield* Deferred.succeed(gate, FALLBACK_MODEL);
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(succeeded);
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "completed");
+          assert.equal((yield* h.snapshot()).prompts.length, 2);
+        }),
+      {
+        fallback: () =>
+          Deferred.succeed(called, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+      },
+    );
+  });
+
+  it.effect("ends the turn when the fallback model fails before its prompt call returns", () => {
+    const gate = Deferred.makeUnsafe<boolean>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("fallback also failed"));
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "failed");
+          yield* Deferred.succeed(gate, true);
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL),
+        prompt: (input) =>
+          input.id === FIRST_PROMPT_ID ? Effect.succeed(true) : Deferred.await(gate),
+      },
+    );
+  });
+
+  it.effect("lets a Stop during the decision win, even when native has nothing running", () => {
     const called = Deferred.makeUnsafe<void>();
     const gate = Deferred.makeUnsafe<string | null>();
     return test(
@@ -470,6 +597,9 @@ describe("OpenCode2Adapter worker model fallback", () => {
             providerTurnId: turnId,
           });
           yield* Deferred.succeed(gate, FALLBACK_MODEL);
+          // Let the stopped decision resume; it must neither switch nor prompt.
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
           const terminal = yield* Deferred.await(h.terminal);
           const state = yield* h.snapshot();
           assert.equal(terminal.status, "interrupted");
@@ -479,9 +609,148 @@ describe("OpenCode2Adapter worker model fallback", () => {
       {
         fallback: () =>
           Deferred.succeed(called, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+        interrupt: { interrupted: false },
       },
     );
   });
+
+  it.effect("lets a Stop during the model switch win, even when native has nothing running", () => {
+    const gate = Deferred.makeUnsafe<boolean>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          yield* Queue.take(h.switchCalls);
+          const turnId = yield* Deferred.await(h.turnStarted);
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: turnId,
+          });
+          yield* Deferred.succeed(gate, true);
+          // Let the stopped switch resume; it records the native model but never prompts.
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          const terminal = yield* Deferred.await(h.terminal);
+          const state = yield* h.snapshot();
+          assert.equal(terminal.status, "interrupted");
+          assert.equal(state.prompts.length, 1);
+          assert.equal(state.switches.length, 1);
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL),
+        interrupt: { interrupted: false },
+        switchModel: () => Deferred.await(gate),
+      },
+    );
+  });
+
+  it.effect("keeps the failure path when the model switch fails", () =>
+    test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          yield* Queue.take(h.switchCalls);
+          const terminal = yield* Deferred.await(h.terminal);
+          const state = yield* h.snapshot();
+          assert.equal(terminal.status, "failed");
+          assert.equal(state.prompts.length, 1);
+          assert.equal(state.switches.length, 1);
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL),
+        switchModel: () => Effect.die(new Error("switch refused")),
+      },
+    ),
+  );
+
+  it.effect("does not fall back for a resume turn", () => {
+    const decisions: Array<WorkerModelFallback.WorkerModelFallbackInput> = [];
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn({ resume: true });
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(failed("model unavailable"));
+          const terminal = yield* Deferred.await(h.terminal);
+          const state = yield* h.snapshot();
+          assert.equal(terminal.status, "failed");
+          assert.equal(state.prompts.length, 1);
+          assert.equal(state.switches.length, 0);
+          assert.equal(decisions.length, 0);
+        }),
+      { fallback: fallbackTo(FALLBACK_MODEL, decisions) },
+    );
+  });
+
+  it.effect("accounts the model and usage of both models' steps", () =>
+    test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* h.startTurn();
+          yield* Queue.take(h.promptCalls);
+          yield* h.emit(started);
+          yield* h.emit(stepStarted("msg_step_first", nativeModel));
+          yield* h.emit(
+            stepEnded("msg_step_first", {
+              input: 10,
+              output: 2,
+              reasoning: 0,
+              cache: { read: 0, write: 0 },
+            }),
+          );
+          yield* h.emit(failed("model unavailable"));
+          yield* Queue.take(h.promptCalls);
+          yield* Queue.take(h.switchCalls);
+          yield* h.emit(started);
+          yield* h.emit(
+            stepStarted("msg_step_fallback", { providerID: "opencode", id: "fallback-model" }),
+          );
+          yield* h.emit(
+            stepEnded("msg_step_fallback", {
+              input: 20,
+              output: 3,
+              reasoning: 1,
+              cache: { read: 5, write: 0 },
+            }),
+          );
+          yield* h.emit(succeeded);
+          yield* Deferred.await(h.terminal);
+          const state = yield* h.snapshot();
+          const settled = state.events.findLast(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+          );
+          assert.equal(settled?.type, "provider_turn.updated");
+          if (settled?.type !== "provider_turn.updated") return;
+          assert.deepEqual(settled.providerTurn.turnTokenUsage, {
+            models: ["opencode/big-pickle", "opencode/fallback-model"],
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            inputTokens: 35,
+            cachedInputTokens: 5,
+            cacheCreationTokens: 0,
+            outputTokens: 6,
+            reasoningTokens: 1,
+            hasSubagents: false,
+          });
+          // Context usage is the last step, not the sum of both.
+          assert.deepInclude(settled.providerTurn.tokenUsage, {
+            inputTokens: 25,
+            cachedInputTokens: 5,
+            outputTokens: 3,
+            reasoningOutputTokens: 1,
+          });
+        }),
+      { fallback: fallbackTo(FALLBACK_MODEL) },
+    ),
+  );
 
   it.effect("preserves a queued steer across the retry", () => {
     const called = Deferred.makeUnsafe<void>();
