@@ -2995,6 +2995,24 @@ effectIt.effect.each([
     note: true,
     mismatch: true,
   },
+  {
+    text: "Implement pagination",
+    autoLevel: undefined,
+    driver: "codex",
+    freeWorkers: "on",
+    plan: false,
+    note: false,
+    mismatch: false,
+  },
+  {
+    text: "Implement pagination",
+    autoLevel: undefined,
+    driver: "claudeAgent",
+    freeWorkers: "project-off",
+    plan: false,
+    note: false,
+    mismatch: false,
+  },
 ] as const)("sends Auto guidance only on task turns: $text, $autoLevel, $driver", (row) =>
   Effect.gen(function* () {
     const { text, autoLevel, driver, plan, note, mismatch } = row;
@@ -3024,7 +3042,7 @@ effectIt.effect.each([
       state && !(freeWorkersOn && "swarm" in row),
     );
     expect(sent.includes("Free workers first:")).toBe(
-      hasAutoNote && freeWorkersOn && !("swarm" in row),
+      (hasAutoNote || autoLevel === undefined) && freeWorkersOn && !("swarm" in row),
     );
     expect(sent.includes("Free workers are switched off in this project")).toBe(
       hasAutoNote && !freeWorkersOn,
@@ -3040,7 +3058,8 @@ effectIt.effect.each([
     ).toBe(mismatch);
     expect(sent.includes("Auto Adaptive routed this message to")).toBe("reroute" in row);
     expect(sent.endsWith(text)).toBe(true);
-    if (!plan && !note && !state && !mismatch) expect(sent).toBe(text);
+    const manualNote = autoLevel === undefined && freeWorkersOn;
+    if (!plan && !note && !state && !mismatch && !manualNote) expect(sent).toBe(text);
   }),
 );
 

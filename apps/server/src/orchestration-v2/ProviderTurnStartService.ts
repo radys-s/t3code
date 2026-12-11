@@ -8,6 +8,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   autoOrchestratorNote,
   autoStateNote,
+  MANUAL_FREE_WORKERS_NOTE,
   isSwarmAutoSelection,
   isSuperAutoSelection,
   isAdaptiveAutoSelection,
@@ -2504,8 +2505,12 @@ export const layer: Layer.Layer<
         providerMessage.creationSource !== "server" &&
         providerMessage.scheduledTaskId === undefined &&
         run.outputSchema === undefined;
+      // Delegated workers and workflow steps do one brief; only chats that lead may delegate.
+      const leadsWork =
+        projection.thread.lineage.relationshipToParent !== "subagent" &&
+        projection.thread.lineage.workflowStep !== true;
       const freeWorkers =
-        autoLevel !== undefined && taskTurn
+        (autoLevel !== undefined || leadsWork) && taskTurn
           ? isProviderDriverEnabledForProject(
               yield* serverSettings.getSettings.pipe(Effect.orDie),
               projection.thread.projectId,
@@ -2524,6 +2529,7 @@ export const layer: Layer.Layer<
                 freeWorkers,
               })
           : "",
+        autoLevel === undefined && leadsWork && freeWorkers ? MANUAL_FREE_WORKERS_NOTE : "",
         // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
         autoLevel === "high" &&
         taskTurn &&

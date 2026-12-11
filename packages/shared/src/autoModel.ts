@@ -353,6 +353,9 @@ function autoFreeFirstNote(level: AutoLevel): string {
   return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${AUTO_LEAD_KEEPS}`;
 }
 
+/** A chat on a model picked by hand spends free workers first too, at Auto Medium's cap. */
+export const MANUAL_FREE_WORKERS_NOTE = autoFreeFirstNote("medium");
+
 /** A Swarm switch left on has no free workers to run here, so the note says why it is ignored. */
 function autoFreeWorkersOffNote(swarmSwitch: boolean): string {
   return `Free workers are switched off in this project${swarmSwitch ? ", so the Swarm switch does nothing here" : ""}: never target opencode here.`;
