@@ -1830,6 +1830,28 @@ describe("Auto switches", () => {
   const effort = (selection: ModelSelection) =>
     selection.options?.find((option) => option.id === "effort")?.value;
 
+  it("writes a plan-mode turn one effort step up, on the same model", () => {
+    const plan = (level: string, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: `auto-${level}` },
+        providers,
+        now,
+        planning: true,
+        ...(current === undefined ? {} : { current }),
+      })!.selection;
+    for (const level of ["low", "medium", "high"]) {
+      const base = route(level);
+      const planned = plan(level);
+      expect(planned.model).toBe(base.model);
+      expect(effort(planned)).toBe(
+        { low: "medium", medium: "high", xhigh: "max", max: "max" }[String(effort(base))],
+      );
+    }
+    // Leaving plan mode re-routes the sticky model back to its base effort.
+    const medium = plan("medium");
+    expect(effort(route("medium", undefined, medium))).toBe("medium");
+  });
+
   it("turns Super on at High only, by keyword or switch, until auto normal", () => {
     const strong = route("high", "auto super: build the importer");
     expect(isSuperAutoSelection(strong)).toBe(true);

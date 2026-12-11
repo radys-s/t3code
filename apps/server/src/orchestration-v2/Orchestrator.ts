@@ -18593,14 +18593,15 @@ const withAutoModelRouting = Effect.fn("OrchestratorV2.withAutoModelRouting")(fu
       command.guestMessageId === undefined &&
       !isSlashCommand(command);
     const threadId = (command as { readonly threadId?: ThreadId }).threadId;
-    const current =
+    const thread =
       threadId !== undefined &&
       ((requested !== undefined && AUTO_STICKY_COMMANDS.has(command.type)) ||
         (requested === undefined && isTaskMessage))
         ? ((yield* orchestrator
             .getThreadRecords(threadId, [])
-            .pipe(Effect.orElseSucceed(() => null)))?.thread.modelSelection ?? null)
+            .pipe(Effect.orElseSucceed(() => null)))?.thread ?? null)
         : null;
+    const current = thread?.modelSelection ?? null;
     const selection =
       requested ?? (current && isAdaptiveAutoSelection(current) ? current : undefined);
     if (selection === undefined) {
@@ -18619,6 +18620,7 @@ const withAutoModelRouting = Effect.fn("OrchestratorV2.withAutoModelRouting")(fu
       now,
       current,
       ...(task === undefined ? {} : { task }),
+      planning: command.type === "message.dispatch" && thread?.interactionMode === "plan",
       blocked: (instanceId, _model, pool) => isAutoCoolingDown(instanceId, pool, now),
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
     });

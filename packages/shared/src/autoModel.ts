@@ -721,7 +721,16 @@ function usable(provider: ServerProvider, model: string, now: number): boolean {
   );
 }
 
-function effortOptions(provider: ServerProvider, candidate: AutoCandidate) {
+const EFFORT_LADDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The next effort up the ladder that the model offers, else `effort` itself. */
+function oneStepUp(effort: string, offered: ReadonlyArray<string>): string {
+  const from = EFFORT_LADDER.indexOf(effort);
+  if (from === -1) return effort;
+  return EFFORT_LADDER.slice(from + 1).find((step) => offered.includes(step)) ?? effort;
+}
+
+function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
   const ids = EFFORT_OPTION_IDS[candidate.driver] ?? [];
   const descriptors =
     provider.models.find((entry) => entry.slug === candidate.model)?.capabilities
@@ -732,7 +741,13 @@ function effortOptions(provider: ServerProvider, candidate: AutoCandidate) {
       descriptor?.type === "select" &&
       descriptor.options.some((choice) => choice.id === candidate.effort)
     ) {
-      return [{ id, value: candidate.effort }];
+      const value = planning
+        ? oneStepUp(
+            candidate.effort,
+            descriptor.options.map((choice) => choice.id),
+          )
+        : candidate.effort;
+      return [{ id, value }];
     }
   }
   return undefined;
@@ -745,12 +760,13 @@ function toSelection(
   adaptive: boolean,
   swarm: boolean,
   strong: boolean,
+  planning: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
     model: candidate.model,
     options: [
-      ...(effortOptions(provider, candidate) ?? []),
+      ...(effortOptions(provider, candidate, planning) ?? []),
       { id: AUTO_OPTION_ID, value: level },
       ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
       ...(swarm ? [{ id: AUTO_SWARM_OPTION_ID, value: true }] : []),
@@ -1147,9 +1163,12 @@ export function resolveAutoModelSelection(
      * report may not show yet. Auto skips them, the thread's current model included.
      */
     readonly blocked?: (instanceId: string, model: string, pool: string) => boolean;
+    /** A plan-mode turn: the orchestrator writes the plan one effort step above its level. */
+    readonly planning?: boolean;
   } & AutoBudgetInput,
 ): AutoResolution | null {
   const adaptive = isAdaptiveAutoSelection(input.selection);
+  const planning = input.planning === true;
   const previous = stampedLevel(input.current) ?? stampedLevel(input.selection);
   const level = adaptive
     ? input.task
@@ -1231,7 +1250,7 @@ export function resolveAutoModelSelection(
       )
     ) {
       return {
-        selection: toSelection(provider, candidate, level, adaptive, swarm, strong),
+        selection: toSelection(provider, candidate, level, adaptive, swarm, strong, planning),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -1244,7 +1263,15 @@ export function resolveAutoModelSelection(
       const best = bestIn(optionsIn(tier, allowOverCap));
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level, adaptive, swarm, strong),
+          selection: toSelection(
+            best.provider,
+            best.candidate,
+            level,
+            adaptive,
+            swarm,
+            strong,
+            planning,
+          ),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),
