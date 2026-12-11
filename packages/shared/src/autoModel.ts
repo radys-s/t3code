@@ -219,8 +219,8 @@ export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
 
 /**
  * Tomáš's school GPU server (LiteLLM over an SSH tunnel, declared in the opencode instance's
- * OPENCODE_CONFIG_CONTENT). Nothing leaves school hardware, but students share the GPU, so Auto
- * takes it only when no free model has room.
+ * OPENCODE_CONFIG_CONTENT). Nothing leaves school hardware and it is fast, so Auto takes it
+ * first. Its LiteLLM key allows 4 parallel requests; a 429 benches only this model.
  */
 export const SCHOOL_WORKER_MODEL = "school/Qwen3.8-27B";
 
@@ -1049,7 +1049,7 @@ export function pickAutoWorker(input: {
             model,
             pool,
             left,
-            priority: openRouter ? 1 : model === SCHOOL_WORKER_MODEL ? -1 : 0,
+            priority: model === SCHOOL_WORKER_MODEL ? 2 : openRouter ? 1 : 0,
             used,
           };
         }),

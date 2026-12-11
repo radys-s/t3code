@@ -1393,15 +1393,18 @@ describe("pickAutoWorker", () => {
       turns[`${instanceId}|${pool}`] ?? 0;
   const never = () => false;
 
-  it("takes the school server only when no free model has room", () => {
-    const providers = [opencodeProvider("free", [SCHOOL_WORKER_MODEL, "opencode/hy4-flash-free"])];
+  it("takes the school server first and free models once it is benched", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/hy4-flash-free",
+        SCHOOL_WORKER_MODEL,
+        "openrouter/recursive/flint-v1.1:free",
+      ]),
+    ];
     const pick = (blocked: (instanceId: string, pool: string) => boolean) =>
       pickAutoWorker({ providers, driver: "opencode", now, turnsToday: () => 0, blocked });
-    expect(pick(never)).toEqual({ instanceId: "free", model: "opencode/hy4-flash-free" });
-    expect(pick((_, pool) => pool === "opencode/hy4-flash-free")).toEqual({
-      instanceId: "free",
-      model: SCHOOL_WORKER_MODEL,
-    });
+    expect(pick(never)).toEqual({ instanceId: "free", model: SCHOOL_WORKER_MODEL });
+    expect(pick((_, pool) => pool === SCHOOL_WORKER_MODEL)?.model).not.toBe(SCHOOL_WORKER_MODEL);
     // Its own pool: a school 429 benches only the school model, not the whole instance.
     expect(autoQuotaPool("opencode", SCHOOL_WORKER_MODEL)).toBe(SCHOOL_WORKER_MODEL);
     expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
