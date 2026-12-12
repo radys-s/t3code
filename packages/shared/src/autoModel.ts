@@ -57,6 +57,44 @@ const codex = (model: string, effort: string): AutoCandidate => ({
   model,
   effort,
 });
+/**
+ * The top Codex slot: the newest `gpt-<version>-astra` the Codex catalog lists, never older than
+ * this floor, so a new Astra takes over the day the subscription offers it.
+ */
+const ASTRA_FLOOR = "gpt-6.2-astra";
+
+function astraVersion(model: string): ReadonlyArray<number> | undefined {
+  const match = /^gpt-(\d+(?:\.\d+)*)-astra$/.exec(model);
+  return match?.[1]?.split(".").map(Number);
+}
+
+function compareVersions(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** True for the floor Astra and every newer one. */
+function isCurrentAstra(model: string): boolean {
+  const version = astraVersion(model);
+  return version !== undefined && compareVersions(version, astraVersion(ASTRA_FLOOR)!) >= 0;
+}
+
+function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
+  let best = ASTRA_FLOOR;
+  for (const provider of providers) {
+    if (provider.driver !== "codex") continue;
+    for (const { slug } of provider.models) {
+      if (isCurrentAstra(slug) && compareVersions(astraVersion(slug)!, astraVersion(best)!) > 0) {
+        best = slug;
+      }
+    }
+  }
+  return best;
+}
+
 /** Claude models on the Antigravity (Google) subscription: a third Claude pool. */
 const antigravity = (model: string, effort: string): AutoCandidate => ({
   driver: "antigravity",
@@ -75,7 +113,7 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
     [fable("high")],
     [claude("claude-opus-5-5", "max")],
     [
-      codex("gpt-6.2-astra", "high"),
+      codex(ASTRA_FLOOR, "high"),
       codex("gpt-6-astra", "high"),
       antigravity("gemini-4-hydrogen", "xhigh"),
     ],
@@ -85,7 +123,7 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
   medium: [
     [
       claude("claude-opus-5-5", "medium"),
-      codex("gpt-6.2-astra", "medium"),
+      codex(ASTRA_FLOOR, "medium"),
       antigravity("gemini-4-hydrogen", "high"),
     ],
     [
@@ -371,7 +409,7 @@ function autoFreeWorkersOffNote(swarmSwitch: boolean): string {
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
 export const AUTO_SUPER_WORKER_LIMIT = 2;
 
-const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-astra or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
+const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-astra (or a newer gpt-<version>-astra in its catalog) or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
 /** How every Auto orchestrator replies; it rides each task turn, next to the user's message. */
 export const AUTO_REPLY_NOTE =
@@ -849,14 +887,14 @@ export function isAutoClaudeWorkerModel(model: string): boolean {
 }
 
 /** The strong workers a Super thread may use. Sonnet is one too: Super frees it from spare quota. */
-const SUPER_CODEX_MODELS: ReadonlyArray<string> = ["gpt-6.2-astra", "gpt-6-luna"];
+const SUPER_LUNA_MODEL = "gpt-6-luna";
 const SUPER_OPUS_MODEL = "claude-opus-5-5";
 /** A strong worker runs only on an account with this much of every window still left. */
 const SUPER_MAX_USED_PERCENT = 70;
 
 export function isAutoStrongWorker(driver: string | undefined, model: string): boolean {
   return (
-    (driver === "codex" && SUPER_CODEX_MODELS.includes(model)) ||
+    (driver === "codex" && (isCurrentAstra(model) || model === SUPER_LUNA_MODEL)) ||
     (driver === "claudeAgent" && (model === SUPER_OPUS_MODEL || model === CLAUDE_WORKER_MODELS[0]))
   );
 }
@@ -1189,7 +1227,14 @@ export function resolveAutoModelSelection(
     : autoLevelOf(input.selection);
   const swarm = autoSwarm(input.task, input.selection, input.current);
   const strong = autoSuper(level, input.task, input.selection, input.current);
-  const tiers = AUTO_TIERS[level];
+  const astra = newestCodexAstra(input.providers);
+  const tiers = AUTO_TIERS[level].map((tier) =>
+    tier.map((candidate) =>
+      candidate.driver === "codex" && candidate.model === ASTRA_FLOOR
+        ? { ...candidate, model: astra }
+        : candidate,
+    ),
+  );
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
   const open = (provider: ServerProvider, candidate: AutoCandidate) =>

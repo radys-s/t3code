@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isAutoOrchestratorOnlyTarget,
+  isAutoStrongWorker,
   autoModelOptionDescriptors,
   autoStateNote,
   AUTO_REPLY_NOTE,
@@ -838,6 +839,20 @@ describe("resolveAutoModelSelection", () => {
     });
     // GPT-6 Astra shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
     expect(pick("medium", without("gpt-6.2-astra"))?.model).toBe("claude-opus-4-6-thinking");
+    // A newer Astra in the Codex catalog takes the top slot, and a thread on the old one moves.
+    const withNewer = [...plus, "gpt-6.3-astra"];
+    expect(pick("medium", withNewer)?.model).toBe("gpt-6.3-astra");
+    expect(pick("high", withNewer)?.model).toBe("gpt-6.3-astra");
+    expect(
+      resolveAutoModelSelection({
+        selection: auto("medium"),
+        providers: [...claudeOut, other("codex", "codex", withNewer, "reasoningEffort")],
+        now,
+        current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" },
+      }),
+    ).toMatchObject({ sticky: false, selection: { model: "gpt-6.3-astra" } });
+    expect(isAutoStrongWorker("codex", "gpt-6.3-astra")).toBe(true);
+    expect(isAutoStrongWorker("codex", "gpt-6-astra")).toBe(false);
     const sols = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"];
     for (const level of ["high", "medium", "low"]) {
       expect(pick(level, sols)?.instanceId).not.toBe("codex");
