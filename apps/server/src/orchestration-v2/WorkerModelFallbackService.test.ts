@@ -10,6 +10,7 @@ import {
 import * as WorkerModelFallback from "@t3tools/provider-core/server/WorkerModelFallback";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import {
   autoTurnsToday,
@@ -298,7 +299,7 @@ describe("WorkerModelFallback", () => {
       yield* bridge.install(handler);
       const tag = yield* WorkerModelFallback.WorkerModelFallback;
       expect(yield* tag.next(input())).not.toBeNull();
-    }).pipe(Effect.provide(layer), Effect.provide(layerBridge)),
+    }).pipe(Effect.provide(Layer.provideMerge(layer, layerBridge))),
   );
 });
 
