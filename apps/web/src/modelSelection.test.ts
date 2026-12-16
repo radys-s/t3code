@@ -363,6 +363,26 @@ describe("instance-scoped model selection", () => {
     ).toBe("auto-medium");
   });
 
+  it("treats a routed Auto level as a route, not a missing model of its instance", () => {
+    const instanceId = ProviderInstanceId.make("antigravity_2");
+    const providers = [
+      provider({
+        provider: ProviderDriverKind.make("antigravity"),
+        instanceId,
+        models: ["gemini-4-hydrogen"],
+      }),
+    ];
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const settings = settingsWithProviderInstances();
+
+    expect(
+      getAppModelOptionsForInstance(settings, entry, "auto-medium").map((option) => option.slug),
+    ).toEqual(["gemini-4-hydrogen"]);
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, providers, "auto-medium"),
+    ).toBe("auto-medium");
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

@@ -86,6 +86,8 @@ function appendUnavailableDynamicModelSelection(
   const slug = normalizeCustomModelSlug(selectedModel);
   if (!slug) return options;
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
+  // Auto routes by level; the instance a routed thread sits on need not list the Auto rows.
+  if (isAutoModelSlug(slug)) return options;
 
   if (resolveSelectableModel(provider, slug, rawModels) !== null) return options;
   if (hiddenModels.includes(slug)) return options;
@@ -269,13 +271,9 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
-  // Auto rows are hidden on extra Auto accounts only to list them once; a thread routed there
-  // still runs at that level, so hiding must not swap it for another model.
-  if (
-    typeof selectedModel === "string" &&
-    isAutoModelSlug(selectedModel) &&
-    entry.models.some((m) => m.slug === selectedModel)
-  ) {
+  // Auto routes by level, not by instance: a thread routed to an account that hides the Auto
+  // rows, or to a provider that never lists them, still runs at that level.
+  if (typeof selectedModel === "string" && isAutoModelSlug(selectedModel)) {
     return selectedModel;
   }
   const options = getAppModelOptionsForInstance(

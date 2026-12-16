@@ -1,6 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@t3tools/contracts";
@@ -563,6 +564,8 @@ export function getAntigravitySendBlockReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+  // An Auto level is routed per message; this instance is only where the last turn ran.
+  if (isAutoModelSlug(model.trim())) return null;
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }

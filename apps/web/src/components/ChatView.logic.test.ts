@@ -755,6 +755,21 @@ describe("resolveComposerProviderSelection", () => {
     expect(getAntigravitySendBlockReason(provider, "gemini-pro")).toBeNull();
   });
 
+  it("lets an Auto level send from a thread that Auto routed to Antigravity", () => {
+    const ready = entry("antigravity", "google_work", {
+      status: "ready",
+      models: catalogModels,
+    }).snapshot;
+    const signedOut = entry("antigravity", "google_work", {
+      status: "error",
+      auth: { status: "unauthenticated" },
+      models: [],
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(ready, "auto-medium")).toBeNull();
+    expect(getAntigravitySendBlockReason(signedOut, "auto-high")).toBeNull();
+  });
+
   it("allows a saved native model to retry after a provider error without changing it", () => {
     const provider = entry("antigravity", "google_work", {
       status: "error",
