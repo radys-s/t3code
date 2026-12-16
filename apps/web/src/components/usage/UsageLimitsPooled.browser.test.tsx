@@ -166,3 +166,43 @@ describe("UsageLimitsPooled pooled quota", () => {
       .toBeVisible();
   });
 });
+
+it("keeps Auto budgets separate for two Antigravity instances and school workers", async () => {
+  const providers = ["Antigravity A", "Antigravity B", "OpenCode"].map((name, index) => ({
+    ...managedChatGpt(`account_${index}`, name),
+    driver: ProviderDriverKind.make(index === 2 ? "opencode" : "antigravity"),
+    usageLimits: {
+      checkedAt,
+      windows: [
+        ...(index === 0
+          ? [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 35 }]
+          : []),
+        {
+          id: index === 2 ? "auto-budget-school/Qwen" : "auto-budget-gemini",
+          kind: "other" as const,
+          label: index === 2 ? "school/Qwen" : "Gemini",
+          usedPercent: index * 20,
+        },
+      ],
+    },
+  }));
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers } },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  for (const name of ["Antigravity A", "Antigravity B", "OpenCode"]) {
+    await expect.element(screen.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  const overview = screen
+    .getByRole("heading", { name: "Subscriptions" })
+    .element()
+    .closest("section")!;
+  for (const label of ["Antigravity A", "Antigravity B", "OpenCode", "school/Qwen", "Weekly"]) {
+    expect(overview.textContent?.split(label)).toHaveLength(2);
+  }
+});

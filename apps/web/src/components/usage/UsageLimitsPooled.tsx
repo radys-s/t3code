@@ -1,3 +1,5 @@
+import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import { AUTO_WINDOW_ID_PREFIX } from "@t3tools/shared/autoModel";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -10,6 +12,7 @@ import {
   type LimitPoolWindow,
   paceRemainingPercent,
   remainingPercent,
+  providersWithLimits,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -119,7 +122,7 @@ function AccountName({
   account,
   className,
 }: {
-  readonly account: LimitAccount;
+  readonly account: Pick<LimitAccount, "displayName" | "email" | "driver">;
   readonly className?: string;
 }) {
   if (account.displayName) return <span className={className}>{account.displayName}</span>;
@@ -800,14 +803,17 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
 }
 
 /** One row per subscription: every window it reports, so no account hides inside a pool. */
+type OverviewRow = Pick<LimitAccount, "key" | "driver" | "displayName" | "email"> & {
+  windows: readonly ServerProviderUsageWindow[];
+};
+
 function SubscriptionsOverview({
-  pools,
+  rows,
   now,
 }: {
-  readonly pools: readonly LimitPool[];
+  readonly rows: readonly OverviewRow[];
   readonly now: number;
 }) {
-  const rows = pools.flatMap((pool) => pool.accounts.map((account) => ({ pool, account })));
   if (rows.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
@@ -815,15 +821,15 @@ function SubscriptionsOverview({
         <T>Subscriptions</T>
       </h2>
       <div className="divide-y divide-border/60 rounded-lg border border-border/60">
-        {rows.map(({ pool, account }) => (
+        {rows.map((account) => (
           <div
             key={account.key}
             className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5 text-xs"
           >
             <span className="flex w-40 min-w-0 shrink-0 items-center gap-2">
               <ProviderInstanceIcon
-                driverKind={pool.driver}
-                displayName={providerClients.get(pool.driver)?.label ?? String(pool.driver)}
+                driverKind={account.driver}
+                displayName={providerClients.get(account.driver)?.label ?? String(account.driver)}
                 indicatorBackground="var(--background)"
                 className="size-4 shrink-0"
                 iconClassName="size-3.5 text-foreground/80"
@@ -833,14 +839,14 @@ function SubscriptionsOverview({
                 className="min-w-0 truncate font-medium text-foreground"
               />
             </span>
-            {account.limits.windows.map((window) => {
+            {account.windows.map((window) => {
               const resetsIn = formatResetsIn(window, now);
               return (
                 <span
                   key={`${window.kind}:${window.id}`}
-                  className="inline-flex items-center gap-1.5 text-muted-foreground tabular-nums"
+                  className="inline-flex max-w-full items-center gap-1.5 text-muted-foreground tabular-nums"
                 >
-                  <span>{window.label}</span>
+                  <span className="wrap-anywhere">{window.label}</span>
                   <span className="font-semibold text-foreground">{remainingPercent(window)}%</span>
                   {resetsIn ? <span>{resetsIn.replace("resets in ", "↻ ")}</span> : null}
                 </span>
@@ -864,7 +870,79 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  // Auto counts turns per instance, even when two logins share a subscription identity.
+  const budgets = [...presentations].flatMap(([environmentId, presentation]) =>
+    providersWithLimits(presentation.serverConfig?.providers ?? []).flatMap((provider) => {
+      const windows = provider.usageLimits?.windows.filter((window) =>
+        window.id.startsWith(AUTO_WINDOW_ID_PREFIX),
+      );
+      if (!windows?.length) return [];
+      return [
+        {
+          key: `${environmentId}:${provider.instanceId}`,
+          environment: presentation.entry.target.label,
+          provider,
+          windows: windows.filter((window) => !window.modelIds?.[0]?.startsWith("opencode/")),
+          models: windows.filter((window) => window.modelIds?.[0]?.startsWith("opencode/")),
+        },
+      ];
+    }),
+  );
+  budgets.sort((a, b) => a.provider.driver.localeCompare(b.provider.driver));
+  const renderBudget = (window: ServerProviderUsageWindow) => {
+    const remaining = remainingPercent(window);
+    return (
+      <div
+        key={window.id}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 tabular-nums"
+      >
+        <span className="wrap-anywhere text-muted-foreground">{window.label}</span>
+        <span className="text-right font-medium">{gt`${{ remaining }}% left`}</span>
+        <div className="h-1 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
+        </div>
+        <span className="text-right text-2xs text-muted-foreground">
+          {formatResetsIn(window, now, m)}
+        </span>
+      </div>
+    );
+  };
+  const subscriptions = collectLimitAccounts(presentations).flatMap((account) => {
+    const windows = account.limits.windows.filter(
+      (window) => !window.id.startsWith(AUTO_WINDOW_ID_PREFIX),
+    );
+    if (windows.length === account.limits.windows.length) return [account];
+    return windows.length ? [{ ...account, limits: { ...account.limits, windows } }] : [];
+  });
+  const pools = collectLimitPools(subscriptions, now);
+  const overview: OverviewRow[] = pools.flatMap((pool) =>
+    pool.accounts.map((account) => ({ ...account, windows: account.limits.windows })),
+  );
+  for (const { key, provider, windows } of budgets) {
+    if (!windows.length) continue;
+    const existing =
+      overview.find((row) => row.key === key) ??
+      (presentations.size === 1 && provider.displayName
+        ? overview.find(
+            (row) =>
+              row.driver === provider.driver &&
+              row.displayName === provider.displayName &&
+              !row.windows.some((w) => w.id.startsWith(AUTO_WINDOW_ID_PREFIX)) &&
+              (!row.email || !provider.auth.email || row.email === provider.auth.email),
+          )
+        : undefined);
+    if (existing) {
+      existing.windows = [...existing.windows, ...windows];
+    } else {
+      overview.push({
+        key,
+        driver: provider.driver,
+        displayName: provider.displayName || provider.instanceId,
+        email: provider.auth.email,
+        windows,
+      });
+    }
+  }
   // Readings are stamped with each provider's checkedAt, so re-renders of the same data store
   // nothing new.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps this browser's localStorage reading history in step with the limits it has been shown
@@ -876,7 +954,8 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
-      {pools.length === 0 &&
+      {budgets.length === 0 &&
+      pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
@@ -884,7 +963,7 @@ export function UsageLimitsPooled({
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      <SubscriptionsOverview pools={pools} now={now} />
+      <SubscriptionsOverview rows={overview} now={now} />
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
           <Fragment key={pool.driver}>
@@ -964,6 +1043,48 @@ export function UsageLimitsPooled({
         </section>
       ))}
       <LimitNotices notices={notices} />
+      {budgets.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-medium text-foreground">
+            <T>Auto</T>
+          </h2>
+          <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+            {budgets.map(({ key, environment, provider, windows, models }) => (
+              <div
+                key={key}
+                className="grid gap-2 px-4 py-3 text-xs sm:grid-cols-[10rem_minmax(0,1fr)]"
+              >
+                <h3 className="flex min-w-0 items-start gap-2 font-medium">
+                  <ProviderInstanceIcon
+                    driverKind={provider.driver}
+                    displayName={provider.displayName ?? provider.instanceId}
+                    indicatorBackground="var(--background)"
+                    className="size-4 shrink-0"
+                    iconClassName="size-3.5 text-foreground/80"
+                  />
+                  <span className="break-words">
+                    {provider.displayName || provider.instanceId}
+                    {presentations.size > 1 && (
+                      <span className="block text-muted-foreground">{environment}</span>
+                    )}
+                  </span>
+                </h3>
+                <div className="grid min-w-0 gap-2">
+                  {windows.map(renderBudget)}
+                  {models.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                        {gt`Models`} ({models.length})
+                      </summary>
+                      <div className="mt-2 grid gap-2">{models.map(renderBudget)}</div>
+                    </details>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

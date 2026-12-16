@@ -2729,6 +2729,10 @@ export const layerWsRpc = (
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
+            providers = withAutoBudgetWindows(
+              providers,
+              DateTime.toEpochMillis(yield* DateTime.now),
+            );
             if (input.workspaceSnapshotsOnDemand !== true) return { providers };
             const commandProviders =
               input.usageLimitsCommand === true

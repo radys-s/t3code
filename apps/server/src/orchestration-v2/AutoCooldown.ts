@@ -129,6 +129,7 @@ export function autoTurnsToday(instanceId: string, pool: string, nowMs: number):
 }
 
 const POOL_LABELS: Readonly<Record<string, string>> = {
+  openrouter: "OpenRouter",
   gemini: "Gemini (Hydrogen, Flash)",
   "third-party": "Third-party (Claude 4.6, GPT-OSS)",
 };

@@ -61,6 +61,34 @@ describe("describeAutoRoute", () => {
     expect(describeAutoRoute({ entries, model: "auto-medium", now })).toBeNull();
   });
 
+  it("shows Antigravity B when A is cooling down", () => {
+    const accounts = ["A", "B"].map((letter) => ({
+      ...provider(
+        `agy${letter}`,
+        `Antigravity ${letter}`,
+        "antigravity",
+        [{ slug: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" }],
+        0,
+      ),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: letter === "A" ? "auto-quota-gemini" : "auto-budget-gemini",
+            kind: "other" as const,
+            label: "Gemini",
+            usedPercent: letter === "A" ? 100 : 10,
+            resetsAt: new Date(now + 3600000).toISOString(),
+          },
+        ],
+      },
+    }));
+    const entries = deriveProviderInstanceEntries(accounts);
+    expect(describeAutoRoute({ entries, model: "auto-medium", now })?.label).toContain(
+      "Antigravity B",
+    );
+  });
+
   it("names the Claude model and account Auto would use", () => {
     const entries = deriveProviderInstanceEntries([
       provider("claudeAuto", "Auto", "claudeAgent", claudeModels, 95),
