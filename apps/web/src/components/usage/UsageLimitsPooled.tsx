@@ -859,6 +859,19 @@ function SubscriptionsOverview({
   );
 }
 
+const AUTO_QUOTA_ID_PREFIX = `${AUTO_WINDOW_ID_PREFIX}quota-`;
+
+// The server swaps a pool's budget window for a quota window during a cooldown; one id keeps
+// the pool and its chart history together across that swap.
+function stableAutoWindow(window: ServerProviderUsageWindow): ServerProviderUsageWindow {
+  return window.id.startsWith(AUTO_QUOTA_ID_PREFIX)
+    ? {
+        ...window,
+        id: `${AUTO_WINDOW_ID_PREFIX}budget-${window.id.slice(AUTO_QUOTA_ID_PREFIX.length)}`,
+      }
+    : window;
+}
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -870,25 +883,24 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const isModelBudget = (window: ServerProviderUsageWindow) =>
+    window.id.startsWith(AUTO_WINDOW_ID_PREFIX) && !!window.modelIds?.[0]?.startsWith("opencode/");
   // Auto counts turns per instance, even when two logins share a subscription identity.
-  const budgets = [...presentations].flatMap(([environmentId, presentation]) =>
+  const modelBudgets = [...presentations].flatMap(([environmentId, presentation]) =>
     providersWithLimits(presentation.serverConfig?.providers ?? []).flatMap((provider) => {
-      const windows = provider.usageLimits?.windows.filter((window) =>
-        window.id.startsWith(AUTO_WINDOW_ID_PREFIX),
-      );
-      if (!windows?.length) return [];
+      const models = provider.usageLimits?.windows.filter(isModelBudget) ?? [];
+      if (!models.length) return [];
       return [
         {
           key: `${environmentId}:${provider.instanceId}`,
           environment: presentation.entry.target.label,
           provider,
-          windows: windows.filter((window) => !window.modelIds?.[0]?.startsWith("opencode/")),
-          models: windows.filter((window) => window.modelIds?.[0]?.startsWith("opencode/")),
+          models,
         },
       ];
     }),
   );
-  budgets.sort((a, b) => a.provider.driver.localeCompare(b.provider.driver));
+  modelBudgets.sort((a, b) => a.provider.driver.localeCompare(b.provider.driver));
   const renderBudget = (window: ServerProviderUsageWindow) => {
     const remaining = remainingPercent(window);
     return (
@@ -908,41 +920,15 @@ export function UsageLimitsPooled({
     );
   };
   const subscriptions = collectLimitAccounts(presentations).flatMap((account) => {
-    const windows = account.limits.windows.filter(
-      (window) => !window.id.startsWith(AUTO_WINDOW_ID_PREFIX),
+    const windows = account.limits.windows.flatMap((window) =>
+      isModelBudget(window) ? [] : [stableAutoWindow(window)],
     );
-    if (windows.length === account.limits.windows.length) return [account];
     return windows.length ? [{ ...account, limits: { ...account.limits, windows } }] : [];
   });
   const pools = collectLimitPools(subscriptions, now);
   const overview: OverviewRow[] = pools.flatMap((pool) =>
     pool.accounts.map((account) => ({ ...account, windows: account.limits.windows })),
   );
-  for (const { key, provider, windows } of budgets) {
-    if (!windows.length) continue;
-    const existing =
-      overview.find((row) => row.key === key) ??
-      (presentations.size === 1 && provider.displayName
-        ? overview.find(
-            (row) =>
-              row.driver === provider.driver &&
-              row.displayName === provider.displayName &&
-              !row.windows.some((w) => w.id.startsWith(AUTO_WINDOW_ID_PREFIX)) &&
-              (!row.email || !provider.auth.email || row.email === provider.auth.email),
-          )
-        : undefined);
-    if (existing) {
-      existing.windows = [...existing.windows, ...windows];
-    } else {
-      overview.push({
-        key,
-        driver: provider.driver,
-        displayName: provider.displayName || provider.instanceId,
-        email: provider.auth.email,
-        windows,
-      });
-    }
-  }
   // Readings are stamped with each provider's checkedAt, so re-renders of the same data store
   // nothing new.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps this browser's localStorage reading history in step with the limits it has been shown
@@ -954,7 +940,7 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
-      {budgets.length === 0 &&
+      {modelBudgets.length === 0 &&
       pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -1043,18 +1029,15 @@ export function UsageLimitsPooled({
         </section>
       ))}
       <LimitNotices notices={notices} />
-      {budgets.length > 0 && (
+      {modelBudgets.length > 0 && (
         <section className="flex flex-col gap-2">
           <h2 className="text-sm font-medium text-foreground">
-            <T>Auto</T>
+            <T>Auto budget per model</T>
           </h2>
           <div className="divide-y divide-border/60 rounded-lg border border-border/60">
-            {budgets.map(({ key, environment, provider, windows, models }) => (
-              <div
-                key={key}
-                className="grid gap-2 px-4 py-3 text-xs sm:grid-cols-[10rem_minmax(0,1fr)]"
-              >
-                <h3 className="flex min-w-0 items-start gap-2 font-medium">
+            {modelBudgets.map(({ key, environment, provider, models }) => (
+              <details key={key} className="px-4 py-3 text-xs">
+                <summary className="flex cursor-pointer items-center gap-2 font-medium">
                   <ProviderInstanceIcon
                     driverKind={provider.driver}
                     displayName={provider.displayName ?? provider.instanceId}
@@ -1065,22 +1048,13 @@ export function UsageLimitsPooled({
                   <span className="break-words">
                     {provider.displayName || provider.instanceId}
                     {presentations.size > 1 && (
-                      <span className="block text-muted-foreground">{environment}</span>
+                      <span className="text-muted-foreground"> · {environment}</span>
                     )}
                   </span>
-                </h3>
-                <div className="grid min-w-0 gap-2">
-                  {windows.map(renderBudget)}
-                  {models.length > 0 && (
-                    <details>
-                      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                        {gt`Models`} ({models.length})
-                      </summary>
-                      <div className="mt-2 grid gap-2">{models.map(renderBudget)}</div>
-                    </details>
-                  )}
-                </div>
-              </div>
+                  <span className="text-muted-foreground">({models.length})</span>
+                </summary>
+                <div className="mt-2 grid gap-2">{models.map(renderBudget)}</div>
+              </details>
             ))}
           </div>
         </section>

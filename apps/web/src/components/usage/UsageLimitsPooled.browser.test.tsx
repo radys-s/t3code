@@ -167,24 +167,30 @@ describe("UsageLimitsPooled pooled quota", () => {
   });
 });
 
-it("keeps Auto budgets separate for two Antigravity instances and school workers", async () => {
+it("charts Auto budgets as pools and keeps per-model budgets collapsed", async () => {
+  const autoWindow = (id: string, label: string, usedPercent: number, modelIds?: string[]) => ({
+    id,
+    kind: "other" as const,
+    label,
+    usedPercent,
+    ...(modelIds ? { modelIds } : {}),
+  });
+  const windows = [
+    [
+      { id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 35 },
+      autoWindow("auto-budget-gemini", "Gemini · Auto budget today (2/10 turns)", 20),
+    ],
+    [autoWindow("auto-quota-gemini", "Gemini · out of quota", 100)],
+    [
+      autoWindow("auto-budget-third-party", "Free models · Auto budget today", 40),
+      autoWindow("auto-budget-school/Qwen", "school/Qwen", 60, ["opencode/school/Qwen"]),
+    ],
+  ];
   const providers = ["Antigravity A", "Antigravity B", "OpenCode"].map((name, index) => ({
     ...managedChatGpt(`account_${index}`, name),
     driver: ProviderDriverKind.make(index === 2 ? "opencode" : "antigravity"),
-    usageLimits: {
-      checkedAt,
-      windows: [
-        ...(index === 0
-          ? [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 35 }]
-          : []),
-        {
-          id: index === 2 ? "auto-budget-school/Qwen" : "auto-budget-gemini",
-          kind: "other" as const,
-          label: index === 2 ? "school/Qwen" : "Gemini",
-          usedPercent: index * 20,
-        },
-      ],
-    },
+    auth: { status: "authenticated" as const, email: `${index}@example.com` },
+    usageLimits: { checkedAt, windows: windows[index]! },
   }));
   const presentations = new Map([
     [
@@ -195,14 +201,30 @@ it("keeps Auto budgets separate for two Antigravity instances and school workers
   await using screen = await render(
     <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
   );
-  for (const name of ["Antigravity A", "Antigravity B", "OpenCode"]) {
-    await expect.element(screen.getByRole("heading", { name, exact: true })).toBeVisible();
-  }
   const overview = screen
     .getByRole("heading", { name: "Subscriptions" })
     .element()
     .closest("section")!;
-  for (const label of ["Antigravity A", "Antigravity B", "OpenCode", "school/Qwen", "Weekly"]) {
+  for (const label of [
+    "Antigravity A",
+    "Antigravity B",
+    "OpenCode",
+    "Weekly",
+    "Gemini · out of quota",
+    "Free models · Auto budget today",
+  ]) {
     expect(overview.textContent?.split(label)).toHaveLength(2);
   }
+  expect(overview.textContent).not.toContain("school/Qwen");
+  const perModel = screen
+    .getByRole("heading", { name: "Auto budget per model" })
+    .element()
+    .closest("section")!;
+  expect(perModel.textContent).toContain("school/Qwen");
+  expect(perModel.querySelector("details")?.open).toBe(false);
+  // The quota window joins the budget window's pool instead of opening its own card.
+  const geminiCards = [...document.querySelectorAll("span")].filter(
+    (span) => !overview.contains(span) && /^Gemini · /.test(span.textContent ?? ""),
+  );
+  expect(geminiCards).toHaveLength(1);
 });
