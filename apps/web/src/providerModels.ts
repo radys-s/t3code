@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { autoModelOptionDescriptors, isAutoModelSlug } from "@t3tools/shared/autoModel";
 import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
@@ -45,6 +46,7 @@ export function keepsUnavailableModelOptions(
   model: string | null | undefined,
 ): boolean {
   return (
+    !isAutoModelSlug(model) &&
     provider !== "antigravity" &&
     !isRuntimeModelDefaultAlias(provider, model) &&
     hasRuntimeModelCatalog(provider)
@@ -91,6 +93,9 @@ export function getProviderModelCapabilities(
   provider: ProviderDriverKind,
   includePlanAgent = false,
 ): ModelCapabilities {
+  if (model && isAutoModelSlug(model) && !models.some((entry) => entry.slug === model)) {
+    return createModelCapabilities({ optionDescriptors: autoModelOptionDescriptors(model) });
+  }
   const slug = resolveSelectableModel(provider, model, models);
   const selectedModel = models.find((candidate) => candidate.slug === slug);
   const caps = selectedModel?.capabilities ?? EMPTY_CAPABILITIES;

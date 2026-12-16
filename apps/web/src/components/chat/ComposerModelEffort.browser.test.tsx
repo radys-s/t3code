@@ -199,3 +199,30 @@ it("offers Swarm as a switch on an Auto row and sends it both ways", async () =>
     { id: "autoSwarm", value: false },
   ]);
 });
+
+it("keeps Swarm editable when Auto Medium runs on a Gemini-only account", async () => {
+  const sent: Array<ReadonlyArray<ProviderOptionSelection> | undefined> = [];
+  await using screen = await render(
+    <ComposerEffortColumn
+      traits={{
+        provider: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity_2"),
+        models: [
+          {
+            slug: "gemini-4-hydrogen",
+            name: "Gemini",
+            isCustom: false,
+            capabilities: createModelCapabilities({ optionDescriptors: [] }),
+          },
+        ],
+        model: "auto-medium",
+        modelOptions: [],
+        onModelOptionsChange: (options) => sent.push(options),
+      }}
+    />,
+    { router: false },
+  );
+  expect(screen.getByRole("switch", { name: "Super" }).query()).toBeNull();
+  await userEvent.click(screen.getByText("Swarm"));
+  expect(sent).toEqual([[{ id: "autoSwarm", value: true }]]);
+});
