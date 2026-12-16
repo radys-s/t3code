@@ -1,3 +1,7 @@
+import { SCHOOL_WORKER_MODEL } from "@t3tools/shared/autoModel";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { clearAutoCooldowns, markAutoCooldown } from "./AutoCooldown.ts";
 import {
   serializeAssistantCitation,
   expandAssistantCitationsForProvider,
@@ -1406,6 +1410,29 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([ProviderInstanceId.make("opencode")]),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            {
+              instanceId: ProviderInstanceId.make("opencode"),
+              driver: ProviderDriverKind.make("opencode"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt: "2026-09-04T12:00:00Z",
+              dataCollection: "deny",
+              models: [
+                { slug: SCHOOL_WORKER_MODEL, name: "Qwen", isCustom: false, capabilities: null },
+              ],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
+        }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -3034,6 +3061,9 @@ effectIt.effect.each([
     const state = "state" in row;
     const freeWorkersOn = "freeWorkers" in row && row.freeWorkers === "on";
     const hasAutoNote = note || state;
+    expect(sent.includes("Free worker eligible now")).toBe(
+      (hasAutoNote || autoLevel === undefined) && freeWorkersOn,
+    );
     expect(sent.includes("Auto workers: swarm.")).toBe(
       hasAutoNote && "swarm" in row && freeWorkersOn,
     );
@@ -3982,4 +4012,70 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "refreshes free worker eligibility at cooldown expiry without a provider refresh",
+  () =>
+    Effect.gen(function* () {
+      const prompt = Effect.fn(function* () {
+        const harness = makeLocalCommandHarness({
+          text: "Implement pagination",
+          driver: "codex",
+          autoLevel: "medium",
+          freeWorkers: "on",
+          sideChat: { contextRun: "delivered" },
+        });
+        harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+        yield* harness.start;
+        return harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      });
+      try {
+        markAutoCooldown(
+          "opencode",
+          DateTime.toEpochMillis(yield* DateTime.now) + 60000,
+          SCHOOL_WORKER_MODEL,
+        );
+        expect(yield* prompt()).not.toContain("Free worker eligible now");
+        yield* TestClock.adjust("1 minute");
+        expect(yield* prompt()).toContain("Free worker eligible now");
+      } finally {
+        clearAutoCooldowns();
+      }
+    }),
+);
+
+effectIt.effect.each(["subagent", "workflow"] as const)(
+  "keeps worker delegation guidance out of a %s brief",
+  (kind) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Check pagination",
+        driver: "codex",
+        autoLevel: "medium",
+        freeWorkers: "on",
+        sideChat: { contextRun: "delivered" },
+      });
+      const projection = harness.projection();
+      const parentThreadId = ThreadId.make("parent");
+      harness.setProjection({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          lineage: {
+            ...projection.thread.lineage,
+            parentThreadId,
+            rootThreadId: parentThreadId,
+            relationshipToParent: kind === "subagent" ? "subagent" : "fork",
+            workflowStep: kind === "workflow",
+          },
+        },
+      });
+      harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+      yield* harness.start;
+      const sent = harness.startTurn.mock.calls[0]?.[0].message.text;
+      expect(sent).toContain("Check pagination");
+      expect(sent).not.toContain("Free worker eligible now");
+      expect(sent).not.toContain("Free workers first:");
+    }),
 );

@@ -1,5 +1,6 @@
 import {
   isProviderDriverEnabledForProject,
+  resolveProjectProviderInstanceEnabled,
   ProviderDriverKind,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
@@ -62,6 +63,10 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { autoTurnsToday, isAutoCoolingDown } from "./AutoCooldown.ts";
+import { loadLocalWorkerPool, pickLocalWorker } from "./AutoWorkerSelection.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeRestoreMissingWorktree,
@@ -443,6 +448,8 @@ export const layer: Layer.Layer<
     const loadSkillRouteNote = yield* makeSkillRouteNoteLoader;
     const projects = yield* ProjectService.ProjectService;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const adapters = yield* Effect.serviceOption(ProviderAdapterRegistry.ProviderAdapterRegistryV2);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2509,18 +2516,44 @@ export const layer: Layer.Layer<
       const leadsWork =
         projection.thread.lineage.relationshipToParent !== "subagent" &&
         projection.thread.lineage.workflowStep !== true;
+      const settings =
+        leadsWork && taskTurn ? yield* serverSettings.getSettings.pipe(Effect.orDie) : undefined;
       const freeWorkers =
-        (autoLevel !== undefined || leadsWork) && taskTurn
-          ? isProviderDriverEnabledForProject(
-              yield* serverSettings.getSettings.pipe(Effect.orDie),
-              projection.thread.projectId,
-              ProviderDriverKind.make("opencode"),
-            )
-          : false;
+        settings !== undefined &&
+        isProviderDriverEnabledForProject(
+          settings,
+          projection.thread.projectId,
+          ProviderDriverKind.make("opencode"),
+        );
+      let workerNote = "";
+      if (freeWorkers && Option.isSome(registry) && Option.isSome(adapters)) {
+        const pool = yield* loadLocalWorkerPool({
+          providers: (yield* registry.value.getProviders).filter((p) => p.driver === "opencode"),
+          adapterIds: new Set(yield* adapters.value.list()),
+          projectId: projection.thread.projectId,
+          isEnabledForProject: ({ projectId, instanceId }) =>
+            Effect.succeed(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)),
+        });
+        const at = DateTime.toEpochMillis(yield* DateTime.now);
+        const worker = pickLocalWorker({
+          pool,
+          driver: "opencode",
+          requested: {},
+          swarm: isSwarmAutoSelection(run.modelSelection),
+          superParent: false,
+          now: at,
+          turnsToday: (id, quota) => autoTurnsToday(id, quota, at),
+          blocked: (id, quota) => isAutoCoolingDown(id, quota, at),
+        });
+        if (worker !== null) {
+          workerNote =
+            "Free worker eligible now for this turn. Previous quota refusals may have expired. Call delegate_task with target.driverKind opencode for the first independent piece before doing it yourself. Never send a probe.";
+        }
+      }
       const planning = [
         // Claude loads the Auto prompt at launch, but its frozen system prompt cannot follow
         // level or switch changes, so those ride here; other drivers get the whole brief here.
-        autoLevel !== undefined && taskTurn
+        autoLevel !== undefined && taskTurn && leadsWork
           ? session.driver === "claudeAgent"
             ? (autoStateNote(run.modelSelection, freeWorkers) ?? "")
             : autoOrchestratorNote(autoLevel, {
@@ -2530,6 +2563,7 @@ export const layer: Layer.Layer<
               })
           : "",
         autoLevel === undefined && leadsWork && freeWorkers ? MANUAL_FREE_WORKERS_NOTE : "",
+        workerNote,
         // Server continuations (failover, usage-limit and restart resumes) pick up mid-task.
         autoLevel === "high" &&
         taskTurn &&
