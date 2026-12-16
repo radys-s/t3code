@@ -1881,18 +1881,24 @@ const make = Effect.gen(function* () {
         : { instanceId: target.providerInstanceId }),
       ...(target?.model === undefined ? {} : { model: target.model }),
     };
-    // Free workers are the default; a project that switches them off falls through to Hydrogen.
+    // A project with OpenCode enabled must not spend an orchestrator login on overflow.
     const untargeted =
       target?.providerInstanceId === undefined &&
       target?.driverKind === undefined &&
       target?.model === undefined;
+    if (
+      !isAutoModelSelection(parent.thread.modelSelection) &&
+      !pool.enabledDrivers.has("opencode")
+    ) {
+      return requested;
+    }
+    const workerDriver = untargeted && pool.enabledDrivers.has("opencode") ? "opencode" : driver;
     const pick = pickLocalWorker({
       pool,
-      driver,
+      driver: workerDriver,
       requested: wanted,
       swarm,
       superParent,
-      untargeted,
       now,
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
       blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
@@ -1900,9 +1906,9 @@ const make = Effect.gen(function* () {
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",
-        pool.enabledDrivers.has(driver)
+        pool.enabledDrivers.has(workerDriver)
           ? "Every Auto worker is out of today's budget or at a limit. Do the piece yourself."
-          : `No ${driver} worker is enabled in this project. Do the piece yourself.`,
+          : `No ${workerDriver} worker is enabled in this project. Do the piece yourself.`,
       );
     }
     const { driverKind: _driverKind, ...rest } = target ?? {};
@@ -3236,8 +3242,13 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const autoParent = isAutoModelSelection(parent.thread.modelSelection);
+      const implicitFreeWorker =
+        input.target?.driverKind === undefined &&
+        input.target?.providerInstanceId === undefined &&
+        input.target?.model === undefined &&
+        providers.some((provider) => provider.driver === "opencode" && provider.enabled);
       const workerTarget =
-        autoParent && !isRetryOfAcceptedDelegation
+        (autoParent || implicitFreeWorker) && !isRetryOfAcceptedDelegation
           ? yield* autoWorkerTarget(input.target, providers, parent)
           : input.target;
       const target = yield* resolveTargetRechecking({
@@ -3406,7 +3417,11 @@ const make = Effect.gen(function* () {
               "Delegated task command did not produce a task projection.",
             );
           }
-          if (autoParent && !isRetryOfAcceptedDelegation && targetDriver !== undefined) {
+          if (
+            (autoParent || targetDriver === "opencode") &&
+            !isRetryOfAcceptedDelegation &&
+            targetDriver !== undefined
+          ) {
             const { instanceId, model } = target.modelSelection;
             const at = DateTime.toEpochMillis(yield* DateTime.now);
             recordAutoWorkerTurn(instanceId, targetDriver, model, at);

@@ -89,7 +89,6 @@ export interface LocalWorkerPickInput {
   readonly requested: { readonly instanceId?: string; readonly model?: string };
   readonly swarm: boolean;
   readonly superParent: boolean;
-  readonly untargeted: boolean;
   readonly now: number;
   readonly turnsToday: (instanceId: string, pool: string) => number;
   readonly blocked: (instanceId: string, pool: string) => boolean;
@@ -100,7 +99,7 @@ export interface LocalWorkerPickInput {
 }
 
 /**
- * The model a local worker runs: free first when nothing is targeted, then the requested driver,
+ * The model a local worker runs: the selected driver,
  * Super's Claude stand-in, and finally an instance whose model list dispatch will re-probe.
  */
 export function pickLocalWorker(input: LocalWorkerPickInput): AutoWorkerPick | null {
@@ -121,7 +120,6 @@ export function pickLocalWorker(input: LocalWorkerPickInput): AutoWorkerPick | n
       ...(input.onlyInstanceId === undefined ? {} : { onlyInstanceId: input.onlyInstanceId }),
     });
   return (
-    (input.untargeted ? pickFrom(input.pool.healthy, "opencode", {}) : null) ??
     pickFrom(input.pool.healthy, input.driver, input.requested) ??
     (input.driver === "claudeAgent" || !input.superParent
       ? null

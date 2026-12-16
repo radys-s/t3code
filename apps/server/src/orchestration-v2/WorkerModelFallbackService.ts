@@ -303,7 +303,6 @@ export const makeNext = Effect.fn("WorkerModelFallback.makeNext")(function* (
         swarm: isSwarmAutoSelection(parent.modelSelection),
         superParent: isSuperAutoSelection(parent.modelSelection),
         // Targeted, so the parent's privacy policy and this instance decide the model.
-        untargeted: false,
         now: nowMs,
         turnsToday: (instanceId, turnPool) => autoTurnsToday(instanceId, turnPool, nowMs),
         blocked: (instanceId, turnPool) =>

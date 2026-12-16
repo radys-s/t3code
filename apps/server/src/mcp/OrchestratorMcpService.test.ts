@@ -3651,12 +3651,13 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect(
-    "an Auto thread with no target takes a free worker, and Hydrogen where the project switches them off",
+    "manual and Auto chats use free workers by default and refuse overflow onto Hydrogen",
     () =>
       Effect.gen(function* () {
         const opencodeId = ProviderInstanceId.make("opencode");
         const antigravityId = ProviderInstanceId.make("antigravity");
         let opencodeOn = true;
+        let manual = false;
         const dispatched: Array<{ readonly modelSelection?: { readonly model: string } }> = [];
         const freeModels = [
           {
@@ -3688,11 +3689,16 @@ describe("OrchestratorMcpService provider resolution", () => {
                       hasReceipt: () => Effect.succeed(false),
                       getThreadRecords: () =>
                         Effect.succeed(
-                          parentProjection([], {
-                            instanceId: codexInstanceId,
-                            model: "gpt-5.4",
-                            options: [{ id: "auto", value: "medium" }],
-                          }),
+                          parentProjection(
+                            [],
+                            manual
+                              ? { instanceId: antigravityId, model: "gemini-4-hydrogen" }
+                              : {
+                                  instanceId: codexInstanceId,
+                                  model: "gpt-5.4",
+                                  options: [{ id: "auto", value: "medium" }],
+                                },
+                          ),
                         ),
                       isProviderInstanceEnabledForProject: ({ instanceId }) =>
                         Effect.succeed(instanceId === opencodeId ? opencodeOn : true),
@@ -3736,12 +3742,21 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         clearAutoCooldowns();
         yield* delegate(undefined);
+        manual = true;
+        yield* delegate(undefined);
+        manual = false;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        for (let i = 0; i < 100; i++) recordAutoTurn(opencodeId, freeModels[0]!.slug, now);
+        const exhausted = yield* delegate(undefined);
+        assert.isTrue(Exit.isFailure(exhausted));
+        if (Exit.isFailure(exhausted))
+          assert.include(Cause.pretty(exhausted.cause), "Every Auto worker is out");
         opencodeOn = false;
         yield* delegate(undefined);
         clearAutoCooldowns();
         assert.deepEqual(
           dispatched.map((command) => command.modelSelection?.model),
-          ["opencode/mimo-v2.6-flash-free", "gemini-4-hydrogen"],
+          [freeModels[0]!.slug, freeModels[0]!.slug, "gemini-4-hydrogen"],
         );
       }),
   );
