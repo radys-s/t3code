@@ -1425,6 +1425,25 @@ describe("pickAutoWorker", () => {
     expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
   });
 
+  it("spreads untargeted jobs over school, OpenRouter and Zen before reusing a model", () => {
+    const router = "openrouter/recursive/flint-v1.1:free";
+    const zen = "opencode/mimo-v2.6-flash-free";
+    const providers = [opencodeProvider("free", [zen, router, SCHOOL_WORKER_MODEL])];
+    const turns: Record<string, number> = {};
+    for (const model of [SCHOOL_WORKER_MODEL, router, zen, SCHOOL_WORKER_MODEL]) {
+      const pick = pickAutoWorker({
+        providers,
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom(turns),
+        blocked: never,
+      });
+      expect(pick?.model).toBe(model);
+      turns[`free|${model}`] = 1;
+      if (model === router) turns["free|openrouter"] = 1;
+    }
+  });
+
   it("returns a named opencode model that still has budget", () => {
     const providers = [
       opencodeProvider("free", [
@@ -1905,7 +1924,7 @@ describe("Auto switches", () => {
     expect(autoStateNote(both, true)).toContain("Auto workers: super.");
     expect(autoStateNote(route("high", "fix it"), true)).toBe(
       "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
-        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
+        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
         "These Auto lines replace any earlier ones, including those in your system prompt.\n\n" +
         AUTO_REPLY_NOTE,
     );

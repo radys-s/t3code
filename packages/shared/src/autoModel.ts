@@ -390,12 +390,12 @@ const AUTO_LEAD_KEEPS =
 
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
-  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. ${AUTO_LEAD_KEEPS}`;
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. ${AUTO_LEAD_KEEPS}`;
 }
 
 /** The default where a project leaves free workers on: their daily allowance is spent first. */
 function autoFreeFirstNote(level: AutoLevel): string {
-  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${AUTO_LEAD_KEEPS}`;
+  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. ${AUTO_LEAD_KEEPS}`;
 }
 
 /** A chat on a model picked by hand spends free workers first too, at Auto Medium's cap. */
@@ -490,7 +490,7 @@ export function autoOrchestratorNote(
       : input.freeWorkers
         ? autoFreeFirstNote(level)
         : autoFreeWorkersOffNote(input.swarm),
-    `Run independent pieces in parallel, at most ${workers} at once. ${input.freeWorkers ? "Set target.driverKind to opencode for free workers or antigravity for Hydrogen" : "Set target.driverKind to antigravity for Hydrogen"}; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
+    `Run independent pieces in parallel, at most ${workers} at once. ${input.freeWorkers ? "Use target.driverKind opencode for free workers unless the user explicitly requests another provider" : "Set target.driverKind to antigravity for Hydrogen"}; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
     input.strong && level === "high"
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
@@ -1079,9 +1079,8 @@ export function pickAutoWorker(input: {
           const pool = autoQuotaPool(driver, model);
           const left = workerRoom(provider, model, input.now, input.turnsToday);
           const openRouter = isOpenRouterFreeModel(model);
-          // OpenRouter's models share one daily pool but each has its own upstream rate limit, so
-          // parallel jobs spread over them: the least used today first.
-          const used = openRouter ? input.turnsToday(provider.instanceId, model) : 0;
+          // OpenRouter shares a daily cap but each upstream has its own rate limit.
+          const used = driver === "opencode" ? input.turnsToday(provider.instanceId, model) : 0;
           return {
             instanceId: provider.instanceId,
             model,
@@ -1096,7 +1095,7 @@ export function pickAutoWorker(input: {
       (c) =>
         c.left > 0 && !input.blocked(c.instanceId, c.pool) && !input.blocked(c.instanceId, c.model),
     )
-    .sort((a, b) => b.priority - a.priority || b.left - a.left || a.used - b.used);
+    .sort((a, b) => a.used - b.used || b.priority - a.priority || b.left - a.left);
   const preferred = candidates.find(
     (c) =>
       (wantedModel === undefined || c.model === wantedModel) &&
