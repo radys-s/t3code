@@ -382,20 +382,23 @@ export function isSwarmAutoSelection(selection: ModelSelection | null | undefine
 
 /** Workers an Auto orchestrator may run at once; a swarm runs many more. */
 function autoWorkerLimit(level: AutoLevel, swarm = false): number {
-  return (swarm ? { low: 3, medium: 6, high: 10 } : { low: 2, medium: 4, high: 6 })[level];
+  return (swarm ? { low: 3, medium: 10, high: 10 } : { low: 2, medium: 5, high: 6 })[level];
 }
 
 const AUTO_LEAD_KEEPS =
   "Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.";
 
+const FREE_WORKER_BRIEF =
+  "Delegate independent work whenever it is ready without asking. Give every worker a goal, scope and check. Fill available slots and refill them as jobs finish. Never duplicate work.";
+
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
-  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. ${AUTO_LEAD_KEEPS}`;
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
 }
 
 /** The default where a project leaves free workers on: their daily allowance is spent first. */
 function autoFreeFirstNote(level: AutoLevel): string {
-  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. ${AUTO_LEAD_KEEPS}`;
+  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
 }
 
 /** A chat on a model picked by hand spends free workers first too, at Auto Medium's cap. */

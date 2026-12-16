@@ -22,6 +22,7 @@ import {
   autoLevelSelection,
   autoOrchestratorNote,
   isSwarmAutoSelection,
+  MANUAL_FREE_WORKERS_NOTE,
   autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
@@ -1924,7 +1925,7 @@ describe("Auto switches", () => {
     expect(autoStateNote(both, true)).toContain("Auto workers: super.");
     expect(autoStateNote(route("high", "fix it"), true)).toBe(
       "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
-        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Fill every available slot with independent work and refill it as jobs finish. Never duplicate work. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
+        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Delegate independent work whenever it is ready without asking. Give every worker a goal, scope and check. Fill available slots and refill them as jobs finish. Never duplicate work. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
         "These Auto lines replace any earlier ones, including those in your system prompt.\n\n" +
         AUTO_REPLY_NOTE,
     );
@@ -1968,7 +1969,7 @@ describe("Auto switches", () => {
       ),
     ).toEqual([
       "Up to 3 free workers at once. The lead still plans and reviews.",
-      "Up to 6 free workers at once. The lead still plans and reviews.",
+      "Up to 10 free workers at once. The lead still plans and reviews.",
       "Up to 10 free workers at once. The lead still plans and reviews.",
       "Many free workers at once. The lead still plans and reviews.",
     ]);
@@ -2093,12 +2094,12 @@ describe("Auto switches", () => {
       )?.[1];
     expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
       "2",
-      "4",
+      "5",
       "6",
     ]);
     expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
       "3",
-      "6",
+      "10",
       "10",
     ]);
     const note = autoOrchestratorNote("medium", {
@@ -2107,7 +2108,8 @@ describe("Auto switches", () => {
       freeWorkers: true,
     });
     expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
-    expect(note).toContain("Run up to 6 workers at once");
+    expect(note).toContain("Run up to 10 workers at once");
+    expect(note).toContain("Give every worker a goal, scope and check");
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
     expect(
@@ -2126,6 +2128,12 @@ describe("Auto switches", () => {
     );
     expect(autoStateNote(routed(), true)).toContain("Free workers first:");
     expect(autoStateNote(routed(), true)).toContain("Run up to 6 workers at once");
+    // A chat on a hand-picked model spends free workers first at Auto Medium's cap, with the same brief.
+    expect(MANUAL_FREE_WORKERS_NOTE).toContain("Run up to 5 workers at once");
+    expect(MANUAL_FREE_WORKERS_NOTE).toContain("Give every worker a goal, scope and check");
+    expect(autoStateNote(routed("autoSwarm"), true)).toContain(
+      "Give every worker a goal, scope and check",
+    );
     expect(autoStateNote(routed(), false)).toContain(
       "Free workers are switched off in this project",
     );
@@ -2148,16 +2156,18 @@ describe("Auto switches", () => {
     const note = (swarm: boolean, freeWorkers: boolean) =>
       autoOrchestratorNote("medium", { swarm, strong: false, freeWorkers });
     expect(note(false, true)).toContain("Free workers first:");
-    expect(note(false, true)).toContain("Run up to 4 workers at once");
-    expect(note(false, true)).toContain("at most 4 at once");
+    expect(note(false, true)).toContain("Run up to 5 workers at once");
+    expect(note(false, true)).toContain("at most 5 at once");
+    expect(note(false, true)).toContain("Give every worker a goal, scope and check");
     expect(note(false, false)).toContain("Free workers are switched off in this project");
     expect(note(false, false)).not.toContain("target.driverKind to opencode");
     expect(note(true, false)).not.toContain("Auto workers: swarm.");
     expect(note(true, false)).toContain("so the Swarm switch does nothing here");
     expect(note(false, false)).not.toContain("Swarm switch does nothing");
-    expect(note(true, false)).toContain("at most 4 at once");
+    expect(note(true, false)).toContain("at most 5 at once");
     expect(note(true, true)).toContain("Auto workers: swarm.");
-    expect(note(true, true)).toContain("at most 6 at once");
+    expect(note(true, true)).toContain("at most 10 at once");
+    expect(note(true, true)).toContain("Give every worker a goal, scope and check");
   });
 
   it("tells every Auto orchestrator, on every turn, how to reply to the user", () => {
