@@ -271,6 +271,27 @@ function isOpencodeFreeModel(model: string): boolean {
   );
 }
 
+// Hosted OpenCode providers that bill per token. Self-hosted providers (school/, folder-config ones) cost nothing.
+const BILLED_OPENCODE_PROVIDERS = new Set([
+  "openrouter",
+  "opencode",
+  "anthropic",
+  "openai",
+  "google",
+  "xai",
+  "deepseek",
+  "mistral",
+  "groq",
+  "together",
+  "fireworks",
+]);
+
+/** Whether this OpenCode model bills tokens: agents never start one. */
+export function isPaidOpencodeModel(model: string): boolean {
+  const provider = model.split("/", 1)[0] ?? "";
+  return BILLED_OPENCODE_PROVIDERS.has(provider) && !isOpencodeFreeModel(model);
+}
+
 /** The option IDs each driver uses for reasoning effort (first matching descriptor wins). */
 const EFFORT_OPTION_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   claudeAgent: ["effort"],

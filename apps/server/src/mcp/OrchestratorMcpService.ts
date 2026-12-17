@@ -72,6 +72,7 @@ import {
   isAutoClaudeWorkerModel,
   isAutoOrchestratorOnlyTarget,
   isAutoWorkerModelAllowed,
+  isPaidOpencodeModel,
   AUTO_SUPER_WORKER_LIMIT,
   isAutoModelSelection,
   isAutoStrongWorker,
@@ -1729,6 +1730,19 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
+  // OpenCode bills its paid models (OpenRouter, Zen) to Tomáš's card; agents start only free ones.
+  const refusePaidOpencode = Effect.fn("OrchestratorMcpService.refusePaidOpencode")(function* (
+    target: ResolvedTarget,
+  ) {
+    const { instanceId, model } = target.modelSelection;
+    const providers = yield* providerRegistry.getProviders;
+    const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+    if (driver !== "opencode" || !isPaidOpencodeModel(model)) return target;
+    return yield* failure(
+      "invalid_request",
+      `${model} is a paid model. OpenCode workers run only free models: omit target.model so T3 picks one.`,
+    );
+  });
   const resolveTargetRechecking = (
     input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
   ) => {
@@ -1741,7 +1755,7 @@ const make = Effect.gen(function* () {
       ...input,
       providers: withWorkspaceModels(input.providers, input.cwd),
     });
-    if (instanceId === undefined) return resolved;
+    if (instanceId === undefined) return resolved.pipe(Effect.flatMap(refusePaidOpencode));
     return resolved.pipe(
       Effect.catchIf(
         (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
@@ -1757,6 +1771,7 @@ const make = Effect.gen(function* () {
             ),
           ),
       ),
+      Effect.flatMap(refusePaidOpencode),
     );
   };
 
@@ -3159,6 +3174,16 @@ const make = Effect.gen(function* () {
           (yield* threadManagement.hasReceipt(
             RemoteDelegation.remoteDelegateCommandId(scope.requestNamespace, input.clientRequestId),
           ));
+        if (
+          input.target.driverKind === "opencode" &&
+          input.target.model !== undefined &&
+          isPaidOpencodeModel(input.target.model)
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `${input.target.model} is a paid model. OpenCode workers run only free models.`,
+          );
+        }
         if (isAutoModelSelection(caller.thread.modelSelection) && !isRetryOfAcceptedDelegation) {
           const superParent = isSuperAutoSelection(caller.thread.modelSelection);
           const { driverKind, model } = input.target;
