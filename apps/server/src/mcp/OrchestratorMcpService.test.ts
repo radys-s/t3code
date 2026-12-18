@@ -2840,7 +2840,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const paid = yield* service
           .delegateTask(scope, {
             task: "Review the change.",
-            target: { driverKind: "opencode", model: paidModel },
+            target: { driverKind: ProviderDriverKind.make("opencode"), model: paidModel },
             mode: "async",
             clientRequestId: "paid-refusal",
           })
@@ -2850,7 +2850,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(commands, []);
         const free = yield* service.delegateTask(scope, {
           task: "Review the change.",
-          target: { driverKind: "opencode", model: freeModel },
+          target: { driverKind: ProviderDriverKind.make("opencode"), model: freeModel },
           mode: "async",
           clientRequestId: "paid-refusal-free",
         });
