@@ -192,6 +192,9 @@ export function autoBenchPool(
  * them all.
  */
 export function autoWorkerBenchPool(driver: string, model: string, error: string): string {
+  if (driver === "opencode" && isZenFreeModel(model) && ZEN_FREE_LIMIT_ERROR.test(error)) {
+    return ZEN_FREE_POOL;
+  }
   return isOpenRouterFreeModel(model) && !/free-models-per-/.test(error)
     ? model
     : autoQuotaPool(driver, model);
@@ -261,14 +264,19 @@ export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
  * first. Its LiteLLM key allows 4 parallel requests; a 429 benches only this model.
  */
 export const SCHOOL_WORKER_MODEL = "school/Qwen3.8-27B";
+export const SCHOOL_WORKER_PARALLEL = 4;
+
+/** Zen's "Free usage limit reached" covers every Zen free model on the account at once. */
+export const ZEN_FREE_POOL = "zen-free";
+const ZEN_FREE_LIMIT_ERROR = /Free usage limit reached/i;
+
+function isZenFreeModel(model: string): boolean {
+  // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
+  return /^opencode\/.*-free$/.test(model) || model === "opencode/big-pickle";
+}
 
 function isOpencodeFreeModel(model: string): boolean {
-  // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
-  return (
-    /^opencode\/.*-free$/.test(model) ||
-    model === "opencode/big-pickle" ||
-    isOpenRouterFreeModel(model)
-  );
+  return isZenFreeModel(model) || isOpenRouterFreeModel(model);
 }
 
 // Hosted OpenCode providers that bill per token. Self-hosted providers (school/, folder-config ones) cost nothing.
@@ -1071,6 +1079,8 @@ export function pickAutoWorker(input: {
   readonly excludeModel?: string;
   /** A retry stays on the instance that ran the failed task. */
   readonly onlyInstanceId?: string;
+  /** Workers of this parent still running per model, so school fills its parallel slots first. */
+  readonly running?: (model: string) => number;
 }): AutoWorkerPick | null {
   const requestedProvider = input.providers.find(
     (provider) => provider.instanceId === (input.onlyInstanceId ?? input.requested?.instanceId),
@@ -1105,21 +1115,36 @@ export function pickAutoWorker(input: {
           const openRouter = isOpenRouterFreeModel(model);
           // OpenRouter shares a daily cap but each upstream has its own rate limit.
           const used = driver === "opencode" ? input.turnsToday(provider.instanceId, model) : 0;
+          const school = model === SCHOOL_WORKER_MODEL;
+          const slotsFree = !school || (input.running?.(model) ?? 0) < SCHOOL_WORKER_PARALLEL;
           return {
             instanceId: provider.instanceId,
             model,
             pool,
             left,
-            priority: model === SCHOOL_WORKER_MODEL ? 2 : openRouter ? 1 : 0,
+            priority: school ? 2 : openRouter ? 1 : 0,
             used,
+            school,
+            slotsFree,
+            zen: isZenFreeModel(model),
           };
         }),
     )
     .filter(
       (c) =>
-        c.left > 0 && !input.blocked(c.instanceId, c.pool) && !input.blocked(c.instanceId, c.model),
+        c.left > 0 &&
+        c.slotsFree &&
+        !input.blocked(c.instanceId, c.pool) &&
+        !input.blocked(c.instanceId, c.model) &&
+        !(c.zen && input.blocked(c.instanceId, ZEN_FREE_POOL)),
     )
-    .sort((a, b) => a.used - b.used || b.priority - a.priority || b.left - a.left);
+    .sort(
+      (a, b) =>
+        Number(b.school) - Number(a.school) ||
+        a.used - b.used ||
+        b.priority - a.priority ||
+        b.left - a.left,
+    );
   const preferred = candidates.find(
     (c) =>
       (wantedModel === undefined || c.model === wantedModel) &&

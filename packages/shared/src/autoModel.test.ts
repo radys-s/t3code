@@ -24,12 +24,15 @@ import {
   isSwarmAutoSelection,
   MANUAL_FREE_WORKERS_NOTE,
   autoBenchPool,
+  autoWorkerBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
   isAutoModelSlug,
   isAutoWorkerModelAllowed,
   pickAutoWorker,
   SCHOOL_WORKER_MODEL,
+  SCHOOL_WORKER_PARALLEL,
+  ZEN_FREE_POOL,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
 
@@ -1426,23 +1429,54 @@ describe("pickAutoWorker", () => {
     expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
   });
 
-  it("spreads untargeted jobs over school, OpenRouter and Zen before reusing a model", () => {
+  it("fills school's parallel slots, then spreads over OpenRouter and Zen", () => {
     const router = "openrouter/recursive/flint-v1.1:free";
     const zen = "opencode/mimo-v2.6-flash-free";
     const providers = [opencodeProvider("free", [zen, router, SCHOOL_WORKER_MODEL])];
     const turns: Record<string, number> = {};
-    for (const model of [SCHOOL_WORKER_MODEL, router, zen, SCHOOL_WORKER_MODEL]) {
+    const running: Record<string, number> = {};
+    const expected = [
+      ...Array.from({ length: SCHOOL_WORKER_PARALLEL }, () => SCHOOL_WORKER_MODEL),
+      router,
+      zen,
+    ];
+    for (const model of expected) {
       const pick = pickAutoWorker({
         providers,
         driver: "opencode",
         now,
         turnsToday: turnsFrom(turns),
         blocked: never,
+        running: (slug) => running[slug] ?? 0,
       });
       expect(pick?.model).toBe(model);
-      turns[`free|${model}`] = 1;
+      turns[`free|${model}`] = (turns[`free|${model}`] ?? 0) + 1;
+      running[model] = (running[model] ?? 0) + 1;
       if (model === router) turns["free|openrouter"] = 1;
     }
+  });
+
+  it("benches every Zen free model when Zen's free usage limit is reached", () => {
+    const error = "Free usage limit reached. Connect a provider or subscribe to OpenCode Go.";
+    const pool = autoWorkerBenchPool("opencode", "opencode/deepseek-v4.1-flash-free", error);
+    expect(pool).toBe(ZEN_FREE_POOL);
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/hy4-flash-free",
+        "openrouter/recursive/flint-v1.1:free",
+      ]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        driver: "opencode",
+        now,
+        turnsToday: () => 0,
+        blocked: (_, benched) => benched === pool,
+        excludeModel: "opencode/deepseek-v4.1-flash-free",
+      })?.model,
+    ).toBe("openrouter/recursive/flint-v1.1:free");
   });
 
   it("returns a named opencode model that still has budget", () => {

@@ -96,6 +96,8 @@ export interface LocalWorkerPickInput {
   readonly excludeModel?: string;
   /** A retry stays on the instance that ran the failed task. */
   readonly onlyInstanceId?: string;
+  /** Workers of the parent still running per model. */
+  readonly running?: (model: string) => number;
 }
 
 /**
@@ -118,6 +120,7 @@ export function pickLocalWorker(input: LocalWorkerPickInput): AutoWorkerPick | n
       blocked: input.blocked,
       ...(input.excludeModel === undefined ? {} : { excludeModel: input.excludeModel }),
       ...(input.onlyInstanceId === undefined ? {} : { onlyInstanceId: input.onlyInstanceId }),
+      ...(input.running === undefined ? {} : { running: input.running }),
     });
   return (
     pickFrom(input.pool.healthy, input.driver, input.requested) ??
