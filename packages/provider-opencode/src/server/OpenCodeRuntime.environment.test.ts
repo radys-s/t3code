@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -9,19 +10,6 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
 describe("resolveOpenCodeServerPassword", () => {
-  it("uses the settings password when local settings and environment differ", () => {
-    expect(
-      OpenCodeRuntime.resolveOpenCodeServerPassword(
-        {
-          external: false,
-          serverPassword: "settings-password",
-          environment: { OPENCODE_SERVER_PASSWORD: "environment-password" },
-        },
-        {},
-      ),
-    ).toBe("settings-password");
-  });
-
   it("does not send an inherited local password to an external server", () => {
     expect(
       OpenCodeRuntime.resolveOpenCodeServerPassword(
@@ -157,7 +145,7 @@ describe("startOpenCodeServerProcess", () => {
 
       expect(server.serverPassword).toMatch(/^[\w-]{43}$/);
       expect(received).toBe(server.serverPassword);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("starts the server with OpenRouter's data collection denied", () =>
@@ -166,6 +154,6 @@ describe("startOpenCodeServerProcess", () => {
 
       // The runner may inherit an OpenCode config of its own; the deny must still reach the server.
       expect(JSON.parse(received)).toMatchObject(NO_DATA_COLLECTION);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

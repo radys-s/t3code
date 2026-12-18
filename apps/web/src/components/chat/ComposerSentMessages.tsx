@@ -1,9 +1,9 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg, part, plural } from "gt-react";
+import { mSource, msg, part, plural } from "gt-react";
 import { MessageSquareTextIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { TimelineEntry } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { ComposerBanner } from "./ComposerBanner";
@@ -60,7 +60,7 @@ export function sentMessagesBannerItem(
     readonly cwd: string | undefined;
     readonly threadRef: ScopedThreadRef | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem | null {
   const latest = input.messages.at(-1);
   if (!latest) return null;

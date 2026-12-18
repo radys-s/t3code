@@ -46,11 +46,12 @@ const FIRST_PROMPT_ID = `msg_t3_turn_${SESSION}:${ATTEMPT}`;
 
 const nativeModel = { providerID: "opencode", id: "big-pickle" };
 
-const policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  cwd: "/workspace",
-};
+const policy: ProviderAdapter.ProviderAdapterRuntimePolicy =
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    cwd: "/workspace",
+  });
 
 const appThread = (now: DateTime.Utc) => ({
   id: THREAD,
@@ -214,6 +215,8 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
     usageLimits: () => Effect.undefined,
     imageJobs: () => Effect.succeed([]),
     readImage: () => Effect.fail(new OpenCode2Client.OpenCode2ImageError({ cause: "unused" })),
+    runningScripts: () => Effect.succeed({ data: [] }),
+    cancelScript: () => Effect.void,
     url: "http://test.invalid",
     version: "2.0.18",
     external: true,
@@ -221,14 +224,16 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
   const server = OpenCode2Server.OpenCode2Server.of({
     withConnection: (use) => use(connection),
     forget: Effect.void,
+    closeIdle: Effect.void,
     connections: Stream.empty,
   });
 
   const hostLayer = TestProviderHost.layer({ cwd: "/workspace" }).pipe(
     Layer.provide(NodeServices.layer),
   );
+  const idAllocatorLayer = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer));
   const baseLayer = Layer.mergeAll(
-    IdAllocator.layer,
+    idAllocatorLayer,
     McpProviderSessions.layer,
     NodeServices.layer,
     NodeCrypto.layer,
@@ -262,10 +267,10 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
     runtimePolicy: policy,
   });
 
-  const collected = yield* Ref.make<Array<ProviderAdapter.ProviderAdapterV2Event>>([]);
+  const collected = yield* Ref.make<Array<ProviderAdapter.ProviderAdapterEvent>>([]);
   const terminal =
     yield* Deferred.make<
-      Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+      Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
     >();
   const turnStarted = yield* Deferred.make<ProviderTurnId>();
   yield* runtime.events.pipe(

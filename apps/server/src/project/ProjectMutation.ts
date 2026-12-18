@@ -19,10 +19,18 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       const { type: _type, ...input } = mutation;
       return yield* projects.update(input);
     }
-    case "project.delete": {
-      const { type: _type, ...input } = mutation;
-      return yield* projects.delete(input);
-    }
+    case "project.delete":
+      return yield* projects.delete({
+        commandId: mutation.commandId,
+        projectId: mutation.projectId,
+        ...(mutation.force === undefined ? {} : { force: mutation.force }),
+        ...(mutation.expectedThreadIds === undefined
+          ? {}
+          : { expectedThreadIds: mutation.expectedThreadIds }),
+        ...(mutation.snapshotSequence === undefined
+          ? {}
+          : { snapshotSequence: mutation.snapshotSequence }),
+      });
   }
 });
 
