@@ -2072,6 +2072,7 @@ const make = Effect.gen(function* () {
       return requested;
     }
     const workerDriver = untargeted && pool.enabledDrivers.has("opencode") ? "opencode" : driver;
+    const { subagents } = yield* loadThreadRecords(parent.thread.id, ["subagents"]);
     const pick = pickLocalWorker({
       pool,
       driver: workerDriver,
@@ -2081,6 +2082,12 @@ const make = Effect.gen(function* () {
       now,
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
       blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+      running: (model) =>
+        subagents.filter(
+          (task) =>
+            isOrchestrationV2WorkActive(task.status) &&
+            (task.modelSelection?.model ?? task.model) === model,
+        ).length,
     });
     if (pick === null) {
       return yield* failure(
