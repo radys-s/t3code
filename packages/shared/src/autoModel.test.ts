@@ -31,7 +31,7 @@ import {
   isAutoWorkerModelAllowed,
   pickAutoWorker,
   SCHOOL_WORKER_MODEL,
-  SCHOOL_WORKER_PARALLEL,
+  autoWorkerGroup,
   ZEN_FREE_POOL,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
@@ -1429,31 +1429,40 @@ describe("pickAutoWorker", () => {
     expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
   });
 
-  it("fills school's parallel slots, then spreads over OpenRouter and Zen", () => {
+  it("spreads running workers over school, OpenRouter and Zen", () => {
     const router = "openrouter/recursive/flint-v1.1:free";
     const zen = "opencode/mimo-v2.6-flash-free";
     const providers = [opencodeProvider("free", [zen, router, SCHOOL_WORKER_MODEL])];
-    const turns: Record<string, number> = {};
+    const turns: Record<string, number> = { [`free|${SCHOOL_WORKER_MODEL}`]: 27 };
     const running: Record<string, number> = {};
-    const expected = [
-      ...Array.from({ length: SCHOOL_WORKER_PARALLEL }, () => SCHOOL_WORKER_MODEL),
-      router,
-      zen,
-    ];
-    for (const model of expected) {
+    const picks: string[] = [];
+    for (let i = 0; i < 6; i++) {
       const pick = pickAutoWorker({
         providers,
         driver: "opencode",
         now,
         turnsToday: turnsFrom(turns),
         blocked: never,
-        running: (slug) => running[slug] ?? 0,
+        running: (group) => running[group] ?? 0,
       });
-      expect(pick?.model).toBe(model);
-      turns[`free|${model}`] = (turns[`free|${model}`] ?? 0) + 1;
-      running[model] = (running[model] ?? 0) + 1;
-      if (model === router) turns["free|openrouter"] = 1;
+      picks.push(pick!.model);
+      running[autoWorkerGroup(pick!.model)] = (running[autoWorkerGroup(pick!.model)] ?? 0) + 1;
     }
+    expect(picks).toEqual([router, zen, SCHOOL_WORKER_MODEL, router, zen, SCHOOL_WORKER_MODEL]);
+    // With school at its parallel cap, a new pick goes elsewhere.
+    running.school = 4;
+    running.openrouter = 9;
+    running.zen = 9;
+    expect(
+      pickAutoWorker({
+        providers,
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom(turns),
+        blocked: never,
+        running: (group) => running[group] ?? 0,
+      })?.model,
+    ).not.toBe(SCHOOL_WORKER_MODEL);
   });
 
   it("benches every Zen free model when Zen's free usage limit is reached", () => {

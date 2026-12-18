@@ -84,6 +84,7 @@ import {
   AUTO_SUPER_WORKER_LIMIT,
   isAutoModelSelection,
   isAutoStrongWorker,
+  autoWorkerGroup,
   isSuperAutoSelection,
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
@@ -2082,11 +2083,11 @@ const make = Effect.gen(function* () {
       now,
       turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
       blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
-      running: (model) =>
+      running: (group) =>
         subagents.filter(
           (task) =>
             isOrchestrationV2WorkActive(task.status) &&
-            (task.modelSelection?.model ?? task.model) === model,
+            autoWorkerGroup(task.modelSelection?.model ?? task.model ?? "") === group,
         ).length,
     });
     if (pick === null) {
