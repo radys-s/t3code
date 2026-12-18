@@ -4,6 +4,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -19,9 +20,17 @@ import {
   isAutoCoolingDown,
   markAutoCooldown,
   recordAutoTurn,
+  recordAutoWorkerTurn,
   withAutoBudgetWindows,
 } from "./AutoCooldown.ts";
-import { admitFailover, autoFailoverPlan, MAX_FAILOVERS_PER_HOUR } from "./AutoFailoverService.ts";
+import {
+  admitFailover,
+  autoFailoverPlan,
+  autoReplacementBench,
+  autoRunUpdateAction,
+  autoWorkerBench,
+  MAX_FAILOVERS_PER_HOUR,
+} from "./AutoFailoverService.ts";
 
 const now = Date.parse("2026-11-14T20:00:00.000Z");
 const runId = RunId.make("run:thread:t1:ordinal:3");
@@ -103,6 +112,18 @@ describe("autoFailoverPlan", () => {
     expect(
       plan(shell({ lastErrorClass: "provider_error", lastErrorCode: "UNAVAILABLE" }))?.modelLimit,
     ).toBe(false);
+  });
+
+  it("keeps Adaptive enabled and preserves its failed turn's effort", () => {
+    const thread = shell();
+    const modelSelection = {
+      ...thread.modelSelection,
+      options: [
+        { id: "auto", value: "high" },
+        { id: "autoAdaptive", value: true },
+      ],
+    };
+    expect(plan({ ...thread, modelSelection })?.command.modelSelection).toEqual(modelSelection);
   });
 
   it("moves a hand-picked thread to Auto at the level its model implies", () => {
@@ -208,6 +229,19 @@ describe("AutoCooldown", () => {
     expect(autoTurnsToday("antigravity_2", "gemini-pro", now)).toBe(0);
   });
 
+  it("counts an OpenRouter worker turn under the shared pool and under its model", () => {
+    clearAutoCooldowns();
+    const qwen = "openrouter/qwen/qwen3-coder:free";
+    recordAutoWorkerTurn("opencode", "opencode", qwen, now);
+    recordAutoWorkerTurn("opencode", "opencode", "openrouter/z-ai/glm-4.5-air:free", now);
+    expect(autoTurnsToday("opencode", "openrouter", now)).toBe(2);
+    expect(autoTurnsToday("opencode", qwen, now)).toBe(1);
+    // Other workers count once, under their pool only.
+    recordAutoWorkerTurn("antigravity", "antigravity", "gemini-4-hydrogen", now);
+    expect(autoTurnsToday("antigravity", "gemini", now)).toBe(1);
+    expect(autoTurnsToday("antigravity", "gemini-4-hydrogen", now)).toBe(0);
+  });
+
   it("keeps cooldowns and turns across a server restart", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "auto-routing-"));
     const file = NodePath.join(dir, "auto-routing.json");
@@ -266,5 +300,182 @@ describe("AutoCooldown", () => {
     // Applying it twice replaces the Auto windows instead of stacking them.
     const again = withAutoBudgetWindows(withAutoBudgetWindows([agy("agyA")], now), now);
     expect(again[0]!.usageLimits?.windows).toHaveLength(2);
+  });
+});
+
+describe("autoWorkerBench", () => {
+  const delegated = {
+    rootThreadId: ThreadId.make("parent"),
+    parentThreadId: ThreadId.make("parent"),
+    relationshipToParent: "subagent",
+  };
+  const worker = (overrides: Partial<Record<string, unknown>> = {}) =>
+    shell({ lineage: delegated, creationSource: "agent", ...overrides });
+  const provider = (driver: string, spentWindowIds: ReadonlyArray<string> = []) =>
+    ({
+      instanceId: "worker",
+      driver,
+      models: [],
+      usageLimits: {
+        windows: spentWindowIds.map((id) => ({
+          id,
+          kind: id === "five_hour" ? "session" : "weekly",
+          usedPercent: 100,
+          resetsAt: "2026-11-15T01:00:00.000Z",
+        })),
+      },
+    }) as unknown as ServerProvider;
+  const bench = (
+    s: OrchestrationV2ThreadShell,
+    p: ServerProvider | undefined,
+    model = "claude-sonnet-5-5",
+  ) => autoWorkerBench({ shell: s, runId, provider: p, model, nowMs: now });
+
+  it("benches a delegated worker that hit a limit until its reset", () => {
+    const resetAt = "2026-11-14T22:00:00.000Z";
+    expect(
+      bench(worker({ usageLimitResetAt: resetAt }), provider("opencode"), "big-pickle")?.untilMs,
+    ).toBe(Date.parse(resetAt));
+    const gemini = bench(worker(), provider("antigravity"), "gemini-4-hydrogen");
+    expect(gemini?.untilMs).toBeGreaterThan(now);
+    expect(gemini?.pool).toBe("gemini");
+  });
+
+  it("benches a Claude login only for a limit that covers it, and a model for no capacity", () => {
+    expect(bench(worker(), provider("claudeAgent", ["five_hour"]))?.pool).toBe("*");
+    expect(bench(worker(), provider("claudeAgent", ["seven_day_sonnet"]))?.pool).toBe(
+      "claude-sonnet-5-5",
+    );
+    // A rate limit with no spent window, or a lapsed plan that takes the whole login with it.
+    expect(bench(worker(), provider("claudeAgent"))?.pool).toBe("claude-sonnet-5-5");
+    const lapsed = worker({
+      lastErrorClass: "other",
+      lastError: "You can't use your Claude subscription",
+    });
+    expect(bench(lapsed, provider("claudeAgent"))?.pool).toBe("*");
+    // An overloaded Sonnet worker must not move the Opus or Fable orchestrators off the login.
+    const overloaded = worker({ lastErrorClass: "other", lastErrorCode: "overloaded_error" });
+    expect(bench(overloaded, provider("claudeAgent"))).toEqual({
+      untilMs: now + 5 * 60_000,
+      pool: "claude-sonnet-5-5",
+    });
+  });
+
+  it("benches one OpenRouter free model for its upstream's limit and the pool for the account's", () => {
+    const model = "openrouter/google/gemma-4-31b-it:free";
+    const upstream = worker({ lastError: "Provider returned error" });
+    expect(bench(upstream, provider("opencode"), model)?.pool).toBe(model);
+    expect(bench(upstream, provider("opencode", ["five_hour"]), model)?.pool).toBe(model);
+    const account = worker({ lastError: "Rate limit exceeded: free-models-per-day" });
+    expect(bench(account, provider("opencode"), model)?.pool).toBe("openrouter");
+  });
+
+  it("benches only the OpenCode model refused in the worker's country", () => {
+    const model = "opencode/tinsel-alpha-free";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.auth",
+      lastError: "This model is not available in your country",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
+    });
+  });
+
+  it("benches a model its provider cannot serve", () => {
+    const model = "openrouter/baidu/ernie-5.5-flash-preview:free";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.invalid-request",
+      lastError:
+        "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy.",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
+    });
+    const gone = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.no-route",
+      lastError: "Model unavailable: opencode/beam-free",
+    });
+    expect(bench(gone, provider("opencode"), "opencode/beam-free")?.pool).toBe(
+      "opencode/beam-free",
+    );
+    const busy = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "UNAVAILABLE",
+      lastError: "The model is unavailable right now. Try again later.",
+    });
+    expect(bench(busy, provider("antigravity"), "gemini-4-hydrogen")).toEqual({
+      untilMs: now + 5 * 60_000,
+      pool: "gemini",
+    });
+  });
+
+  it("leaves orchestrators, top-level threads and other failures alone", () => {
+    expect(bench(worker(), provider("codex"), "gpt-6-astra")).toBeNull();
+    expect(bench(worker(), undefined)).toBeNull();
+    expect(bench(shell(), provider("opencode"))).toBeNull();
+    expect(
+      bench(worker({ lastErrorClass: "other", lastErrorCode: null }), provider("opencode")),
+    ).toBeNull();
+  });
+});
+
+describe("autoReplacementBench", () => {
+  const opencode = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: "opencode",
+    models: [],
+  } as unknown as ServerProvider;
+  const failure = {
+    errorClass: "usage_limit" as const,
+    errorCode: "api_error_429",
+    error: "Rate limit exceeded",
+    resetAt: null,
+  };
+  const replacement = {
+    replacementModel: "openrouter/recursive/flint-v1.1:free",
+    benchedPool: "opencode/hy4-flash-free",
+    benchedUntilMs: 0,
+  };
+
+  it("does not bench a replacement that never started", () => {
+    // A switch or prompt that failed never reports a replacement, so nothing is benched.
+    expect(
+      autoReplacementBench({ provider: opencode, replacement: undefined, failure, nowMs: now }),
+    ).toBeNull();
+    expect(
+      autoReplacementBench({ provider: undefined, replacement, failure, nowMs: now }),
+    ).toBeNull();
+  });
+
+  it("benches the replacement model, not the original, for the later failure", () => {
+    expect(
+      autoReplacementBench({ provider: opencode, replacement, failure, nowMs: now })?.pool,
+    ).toBe(replacement.replacementModel);
+    // The account-wide OpenRouter limit takes the shared pool.
+    expect(
+      autoReplacementBench({
+        provider: opencode,
+        replacement,
+        failure: { ...failure, error: "Rate limit exceeded: free-models-per-day" },
+        nowMs: now,
+      })?.pool,
+    ).toBe("openrouter");
+  });
+});
+
+describe("autoRunUpdateAction", () => {
+  it("releases fallback state when a run ends without a failure", () => {
+    expect(autoRunUpdateAction("completed")).toBe("release");
+    expect(autoRunUpdateAction("interrupted")).toBe("release");
+    expect(autoRunUpdateAction("cancelled")).toBe("release");
+    expect(autoRunUpdateAction("rolled_back")).toBe("release");
+    expect(autoRunUpdateAction("failed")).toBe("failover");
+    expect(autoRunUpdateAction("running")).toBe("wait");
+    expect(autoRunUpdateAction("waiting")).toBe("wait");
   });
 });

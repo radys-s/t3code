@@ -447,3 +447,357 @@ together ("Third-party quota reached", resets in 150 h). Both accounts are out u
 Dec 4-5. `autoQuotaPool` now maps Antigravity to `gemini` and `third-party` (daily budgets 10
 and 6), so one quota error benches the whole shared pool and the Limits tab no longer shows a
 fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
+
+## 2026-11-29: Route Auto effort per turn
+
+- Added Auto Adaptive to the Claude and Codex catalogs. The server estimates effort from the message and attachment presence, then applies the existing quota, cooldown, and candidate tiers. Fixed Auto selections remain explicit overrides. Adaptive continuations and quota failovers keep their prior effort.
+- Auto High sends planning guidance through the normal provider turn input. Native commands and native resumes retain their original prompts. The provider receives an instruction to plan before implementation, and thread permissions still govern execution.
+- Codex-only environments expose Auto through their live catalog. Eligible Codex models can use a ChatGPT Free login. Documented existing OpenCode and local Ollama worker options.
+- The control-read test caught an extra thread-shell query on messages that inherit their model. The router now reads only the thread record and passes that regression check. The picker browser suite passed 7 tests in Chromium. No live Free-account run or mobile simulator verification was performed.
+
+## 2026-11-30: Offer an effort change on fixed Auto turns
+
+- Fixed Auto can ask a structured question when a new user task clearly needs a different effort. It gives one reason, offers to keep the current effort, and uses the existing thread configuration tool after explicit acceptance. The model picker is the fallback.
+- The guidance skips Adaptive, automated messages, scheduled runs, structured-output runs, commands and resumes. Reused the existing question surface and permission checks without adding a client or RPC.
+- Turn-start tests cover delivery on Claude, Codex and Antigravity and exclusions for Adaptive, scheduled jobs and continuations. The changed-file suite passed all 112 tests, and the focused configuration permission test passed. Live provider compliance remains to be checked.
+
+## 2026-12-02: Sync the fork with upstream main
+
+- Merged upstream through `0da2e6319a`. Preserved Auto routing, worker budgets, queued Auto edits, and local settlement policy while adopting upstream's Grok Build adapter and translation syntax.
+- Verified 279 focused Auto, provider, settlement, and thread-state tests, 119 MCP and pool-projection tests, 36 Chromium tests, mobile typechecking, and catalog checks across web, mobile, and desktop.
+
+## 2026-12-03: Fable only where the plan includes it; Claude workers on spare quota
+
+- Auto High starts with Fable 5.2 in its own tier, and Medium tier 2 offers it too, but only on accounts whose usage shows a `seven_day_fable` window (today the Claude W Team seat). Pro bills Fable as paid credits. The earlier shared High tier could send Fable to Pro, and with live numbers the weekly-pace bucket picked Opus over Fable (1.33 vs 1.31).
+- Pro and Max stay ordered by the weekly-pace rule (quota that would expire unused goes first), not by plan size. Probe on 2026-12-03: W 2% used (resets Dec 8), B 14% (Dec 9), A 100% (Dec 5).
+- Claude Sonnet 5.5 and Haiku 5.5 can take Auto worker jobs, only on a plain login that is ahead of its weekly pace. Codex, Opus and Fable worker targets are refused. When the named OpenCode or Antigravity pool is out, the job falls back to a Claude worker with spare quota; both Antigravity Gemini pools were benched this week. An overloaded worker benches only its model for five minutes, so it cannot move the orchestrators on the same login.
+- The web picker keeps a routed Auto level whose row is hidden on that account instead of swapping the thread to the first visible model (Fable 5.1, Opus 5.5 Medium).
+- autoModel 76 tests and AutoFailover plus Orchestrator MCP 130 tests pass; the new Fable, worker and bench tests fail on the old code. `check:changed` passed. Live routing is not observed yet; it needs the AppImage redeploy.
+
+## 2026-12-03: Auto Fast pace (keyword step), top bar accounts, review fixes
+
+- Fast is a second setting next to the Auto level. "auto fast" in a message (also "auto high fast", "auto fast high") stamps `autoFast` on the routed selection, and it stays until "auto normal". Fast routes the orchestrator one effort notch lower, replaces the line thresholds with "delegate every specified piece", and allows one more worker (2 / 3 / 4). Claude gets an `Auto pace: fast.` line in its system prompt; Codex and Antigravity get it in the per-turn note. A selection can also carry `autoFast` true or false, which is what a picker toggle will send.
+- Not built: the picker toggle (web and mobile) and layered subagents. A lead layer at High (Fable plans, Sonnet leads, free workers edit) needs a server-side delegation depth limit first; today "workers do not delegate" and the worker caps are prompt rules only. No time cap: it would kill a turn midway.
+- The top bar lists Claude A, B and W and Codex (`Cx`) with distinct labels. W had shown as a second "A" and Codex was filtered out. Observed in a dev server on copied settings: `A 0·100  B 0·14  W 50·10  Cx 22·35`.
+- Free-worker review of the Claude worker change found two real gaps, both fixed with tests: a model-only target skipped the spare-quota pick, and a rate limit without a spent window benched the whole login. Left open, both older than this work: Antigravity's Claude Opus is accepted as a worker, and targets on a linked peer environment skip the Auto worker rules.
+- 81 autoModel tests, 534 Claude adapter tests and the turn-start guidance tests pass. `check:changed` passed except one citation-draft browser test that passes alone (twice). Whether Fast turns are actually shorter is not measured yet.
+
+## 2026-12-04: Fast toggle, keyword and worker gaps closed, hidden-model fallback
+
+- The Fast pace is now a declared option on every Auto row (`autoFast`, a boolean), so the model picker's option column shows a "Fast" switch with no custom UI, and the trigger reads "Auto High Fast". A routed thread hands its pace back through `autoLevelSelection`, so the switch shows what the thread runs at. Off is sent as `false`, which also ends a pace that came from "auto fast" in a message.
+- "auto fast" and "auto high" count only where a line starts or ends with them. A mention inside a sentence changes nothing.
+- Auto refuses Opus and Fable as workers on any provider (Antigravity's Claude Opus passed before) and applies the same rule to targets on a linked machine, where the thread must name the driver and the model.
+- A thread that Auto routed to a model hidden on its Auto account kept falling back to the first visible model in the composer (seen live as Auto medium running on the legacy Fable 5.1, without the Auto stamp). The Auto rows were fixed on 2026-12-03 (`172494c575`); the routed model itself is now kept too.
+- What did not work: driving the dev app through the Browser panel. The T3 window was not on screen, so the panel produced no frames and scripted clicks did nothing. The switch is proven in a headless browser test instead; the full click-to-server round trip was not observed in a running app.
+- 82 router tests, the composer store tests, the orchestrator worker test and 3 effort-column browser tests pass. `check:changed` passed after one pinned Codex catalog expectation was updated for the new option.
+- Next: watch real "auto fast" runs for duration, and check the Fast switch on mobile, which renders model options from the same descriptors but was not opened.
+
+## 2026-12-04: Super mode, Medium keeps W for Fable, review fixes
+
+- Super is a second switch on the Auto High row (`autoSuper`), also "auto super" in a message, off with "auto normal". It exists only at High. With it on, `delegate_task` accepts strong workers: Claude Sonnet 5.5 on any plain login with room, Codex `gpt-6.2-sol` and `gpt-6-luna`, and Claude Opus 5.5 on a login ahead of its weekly pace. Fable is never a worker.
+- The guards live in the server gate, not in the prompt: a strong worker needs a plain login with at least 30% of every usage window left; an account with a Fable allowance is picked last; at most 2 strong workers run at once; when nothing qualifies the job goes to a normal worker instead of failing, and the task result names the model that ran.
+- Chosen against the side thread's proposal of one three-way pace control: Fast and Super are two switches. They change different things (how the orchestrator works, and which workers it may use) and can both be on, and the picker already draws boolean options, so no new UI was needed.
+- Below High, a Claude account with a Fable allowance (W) is held back: Medium and Low take Claude from A and B and use W only when nothing else has room. A thread parked on W moves back once another account has room.
+- Free-worker review of the earlier commits found two real things, both fixed: the composer guard from `a91725ae1f` never ran in the app (removed), and a keyword at the end of a CRLF line did not match. It also noted that `create_threads` from an Auto thread skips the worker rules; that is older than this work and left open, since it starts top-level threads the user asked for, not worker jobs.
+- 85 router tests, 216 orchestrator and registry tests and 3 effort-column browser tests pass; `check:changed` passed all 76 test files, then its typecheck step was fixed in two test files. Not measured: whether Super changes results enough to be worth its quota, and none of this was clicked through in a running app.
+- Next: a real Auto High task with "auto super", watching which accounts the strong workers land on.
+
+## 2026-12-04 — Fast becomes Swarm
+
+**What and why.** Tomáš pointed out that "Fast" named the wrong thing: its real effect was
+pushing work onto weak free workers. He chose the name Swarm, a lead that keeps its full
+effort, and caps of 2 / 5 / 10 workers (low / medium / high).
+
+- The switch, the keyword (`auto swarm`) and the prompt line (`Auto workers: swarm.`) are
+  renamed; the option id is `autoSwarm`. "auto fast" is no longer a command. No thread in
+  the live database had the old option stored, so there is no migration.
+- The effort drop is gone. With many weak workers the lead's review is the only quality
+  gate, so it no longer thinks one notch lower at the same moment.
+- The note now tells the lead to split the work into small independent briefs, use free
+  workers, and read every worker diff.
+- Same day, earlier (`4e9e9c14a7`): the switches did nothing on a thread Auto had already
+  routed, because a pending Auto pick was compared to the thread by level only and dropped
+  as already applied. Found by reproducing it in the dev app.
+
+**Not enforced.** The worker cap is a prompt rule; the server does not count workers.
+**Not measured.** Whether ten free workers finish a real task faster or better than three.
+The free daily budgets (OpenCode 100 per model, OpenRouter 50 shared) bound it.
+
+## 2026-12-04 — Claude's Auto lines move to each turn; free workers bench per model
+
+**What and why.** Tomáš asked why a Swarm thread never used workers and why the Max seat
+(Claude W) was nearly spent.
+
+- Claude Code 2.1.336 writes a `prompt_snapshot` of the system prompt into the session
+  transcript at session start and at each compaction, and a resumed process reuses it.
+  T3 put `Auto level:` and the Swarm and Super lines at the end of Claude's system prompt and
+  reopened the process to change them, so a resumed session kept the old lines. This thread
+  ran on the 12-03 snapshot (`Auto level: medium`, no Swarm line) after Swarm was switched
+  on, and later on the compaction snapshot (medium with Swarm) while it was Auto High without
+  Swarm. Claude now gets the level and the switches on every task turn (`autoStateNote`),
+  worded to replace older lines; the system prompt no longer carries them, and a level or
+  switch change no longer reopens the process.
+- W's drain: this thread itself ran 12 Fable turns at Auto High on W (runs 124 to 135), after
+  15 Sonnet worker turns there in the morning. Claude workers now stop at half of a login's
+  session (`ec4c69b9aa`) and run only for Super threads (`134fbcde15`).
+- Free workers failed without being benched. OpenCode 2.4.4 reports a spent free allowance as
+  `provider.free-limit`, which was not classed as a usage limit (`174244d82d`). On OpenRouter,
+  9 of 11 free models refused every request while account-wide ZDR was on; Tomáš turned it
+  off and 7 of 11 now answer. A model its provider cannot serve is benched alone for six
+  hours, and one model's upstream rate limit benches only that model (`1717232642`). The
+  OpenRouter budget is 80 turns a day after the 10-credit top-up (`624c1faf69`).
+
+**Proof.** The turn-start test's three Claude rows fail on the old code and pass; the
+adapter test asserts no Auto line in the system prompt and the same process across a level
+and a Swarm change; 534 adapter, 132 turn-start and 90 router tests pass.
+
+**Not verified.** None of this runs until the desktop build is replaced, and no real Swarm
+task has run on it yet. Sessions snapshotted before this change keep their stale lines until
+their next compaction; the per-turn note says it replaces them.
+
+**Next.** Rebuild, restart when idle, and run one real Swarm task to see workers land on
+OpenRouter free models.
+
+## 2026-12-04 — Review of the day's routing changes, run on OpenRouter free workers
+
+- Ten commits since `979fdc9ec7` (603 lines added, 127 removed) were reviewed by three free
+  workers on OpenRouter models, one area each: Nemotron 3 Ultra (router), Flint 1.1 (worker
+  gate and benching), Ernie 5.5 Flash (Claude's Auto lines and the picker). All three ran
+  through `delegate_task` on the funded account and finished; these were the first worker
+  turns on OpenRouter since the top-up.
+- Two findings were real and are fixed: an OpenRouter free model limited by its own upstream
+  still benched the whole OpenRouter pool when the provider showed a spent window, and when a
+  hand-picked thread on such a model failed over. Both paths now use the per-model rule.
+- Dismissed: a Claude login at 90% of a window gets no worker jobs (older and deliberate, the
+  brief did not list it); the `Free usage limit reached` text match is strict on purpose and
+  the typed `provider.free-limit` error covers OpenCode 2.4.4.
+- One reviewer corrected the brief: scheduled turns do get the Auto note; only resumes and
+  slash commands skip it.
+- Each OpenCode session on OpenRouter costs about $0.00005 for its title, also on a free
+  model: $0.0006 for the first 13 sessions.
+
+## 2026-12-05 — GPT Sol leaves Auto routing
+
+- Tomáš asked to stop seeing GPT Sol in Auto. Auto Medium now runs GPT-6.2 Astra at medium
+  effort in tier 1 and GPT-6 Astra at medium in tier 2 (were GPT-6.2 Sol and GPT-6.1 Sol).
+  Auto High drops GPT-6.2 Sol from tier 4. Super's Codex workers are GPT-6.2 Astra or
+  GPT-6 Luna.
+- A thread already on Sol is not sticky any more, so it moves to the best tier with room on
+  its next message. Picking Sol by hand still works; only Auto stops choosing it.
+
+**Proof.** Router tests: Medium picks GPT-6.2 Astra at medium; a catalog with only Sol never
+routes to Codex; a thread on Sol moves off it; Super accepts Astra and refuses Sol as a
+worker. `check:changed` passes (2574 tests).
+
+**Next.** Rebuild and restart so the live app stops routing to Sol.
+
+## 2026-12-05 — More OpenRouter workers, full daily allowance, spread over models
+
+- Tomáš asked for more OpenRouter subagents by default, simpler rules, and the full 1000 free
+  requests a day. The day had 0 OpenRouter worker turns, so the 80-turn cap was not what left
+  requests unused; orchestrators did not delegate.
+- Worker limits in the orchestrator notes: low 2, medium 4, high 6 (Swarm 3, 6, 10). One
+  delegation sentence replaces the per-level line thresholds: free workers get every
+  checkable public-code piece and any reading or research without private data.
+- `AUTO_DAILY_TURN_CAPS.openrouter` is 1000: a turn makes at least one request, so Auto never
+  stops before OpenRouter's own daily-limit error, which benches the pool until its reset.
+- Delegations to OpenRouter also record a turn under the model, and `pickAutoWorker` breaks
+  ties by the fewest turns today, so parallel jobs spread over the models and their separate
+  upstream rate limits instead of all landing on the first one.
+
+**Proof.** The router tests (updated by an OpenRouter worker, reviewed and re-run here) cover
+the 1000 cap, the new limits and note, and the spread; `check:changed` passes (2576 tests).
+**Not covered by a test:** the per-model record in `OrchestratorMcpService`, a one-line call.
+**Next.** Rebuild and restart, then watch a day of OpenRouter use in the Limits tab.
+
+## 2026-12-05 — Every Auto turn carries the reply format
+
+- A 585-word report in another thread buried its two asks among "what changed / verified /
+  open" sections, after Tomáš had already asked for short replies. Rules in a long system
+  prompt drift; the per-turn Auto note sits next to the user's message on every turn.
+- `AUTO_REPLY_NOTE` rides both notes (Claude's `autoStateNote`, the other drivers'
+  `autoOrchestratorNote`): asks go through the question tool as a card (T3 flags the thread
+  "Needs your input"), or a first line starting **You:** without one; the text is at most
+  5 short lines with no headings, logs, file lists or hashes unless asked.
+
+**Proof.** The new test and the updated exact-note test fail without the note and pass
+with it; `check:changed` passes (2577 tests).
+**Next.** Rebuild and restart; watch whether threads keep to five lines.
+
+## 2026-12-07 — Auto weighs Claude accounts by plan size
+
+**What and why.** Tomáš saw Auto send work to Claude B (Pro) while Claude W (Max 5x)
+stayed nearly idle. Auto ranked accounts by percent of weekly quota left per hour, as if
+every plan were the same size, and broke ties within 15% by the further-along 5-hour
+window, which on a Pro plan fills five times faster. On 2026-12-07 B stood at 95% of its
+5-hour window and 88% of its week; W at 3% and 71%.
+
+- Claude usage limits now carry `planScale` (Max 5x = 5, Max 20x = 20), read from the
+  `rateLimitTier` in Claude's sign-in file with usage access, kept through mid-turn updates.
+- `compareInstances` compares weekly pace times plan size, so 1% of W counts five times
+  1% of B. Two Pro accounts rank as before.
+
+**Proof.** The new routing test sends the 2026-12-07 numbers to B without the plan size and
+to W with it, and fails with the scaling removed; tier parsing and the merge are covered.
+**Next.** Rebuild and restart; watch new Claude turns land on W.
+
+## 2026-12-07 — Messages for you stay pinned above the composer
+
+**What and why.** Tomáš opened a long NextApp turn and had to hunt for what he had to do:
+the agent had answered him mid-turn with `send_to_user` (a Slack DM draft for his boss),
+then kept working, and its work rows pushed the message out of view. Rules already said
+actions go in a question card, but a card stops the turn, so agents reach for
+`send_to_user` instead. The fix makes that tool's output impossible to lose rather than
+adding another rule.
+
+- Every `send_to_user` message since the user last wrote shows as a "Message for you"
+  card above the composer, built from the `ComposerBanner` slots. It leaves when the user
+  writes or dismisses it; a dismissal lasts the session and only newer messages bring the
+  card back. The message also stays in the timeline.
+- Web and desktop. The mobile app is unchanged.
+
+**Proof.** Unit tests cover the scan, dismissal and titles. In a dev server a free model
+called the real `send_to_user`; the card rendered at 1280 and 390 px and dismissing it
+removed it while the timeline row stayed.
+**Next.** Watch whether long turns still bury anything the card does not cover, such as
+questions an agent writes in narration instead of a card.
+
+## 2026-12-07 — Free workers default to models that do not train on inputs
+
+**What and why.** Tomáš wanted more workers by default, the daily free quota used up every
+day, and a way to keep free models out of work and commercial projects. Workers were few
+because the rules kept private code off free models, and Hydrogen, the private-code worker,
+gives only about nine turns a week. T3 now enforces the privacy line itself, so the rules
+can let free workers take private code.
+
+- Every OpenCode server T3 starts asks OpenRouter for `data_collection: deny`, merged under
+  the instance's own `OPENCODE_CONFIG_CONTENT` (an explicit value there still wins).
+  Measured through `opencode serve` 2.4.5: an impossible provider filter set this way was
+  rejected by OpenRouter, and the free router still answered with the deny. `opencode run`
+  ignores the variable, so only a real server request proves it.
+- A normal Auto thread's workers use only free models that do not train on inputs: five
+  Zen models by Zen's published policy, plus OpenRouter's free router, Flint v1.1 and
+  Toolcall, the free models that still serve under the deny. A named model outside the list
+  is swapped for one on it; a linked machine, where T3 cannot swap, refuses it. Swarm adds
+  Zen's other free models; OpenRouter's other free models have no endpoint under the deny,
+  so no mode uses them.
+- `t3_project_update` takes `providerInstances` to switch an instance on or off for one
+  project (null follows the environment), and project tools show the switches. An Auto
+  worker request for a driver the project switches off now says so instead of reporting
+  an empty budget, and the switch also keeps that project's work off the driver on linked
+  machines.
+- The Auto notes no longer state the public/private split; they defer to the `auto` skill,
+  whose new text installs only after the work projects are switched off.
+
+**Proof.** Unit tests for the picker in both modes, the config merge (including the spawned
+server's environment) and the project switches; the server tests for Auto workers.
+**Next.** Restart, switch OpenCode off for NextApp, CanSmallModelsModel, overview dashboard
+and School AI Server, then install the new `auto` skill text and watch the daily OpenRouter
+count.
+
+## 2026-12-07 — Swarm-only OpenCode instance for OpenRouter's data-collecting models
+
+**What and why.** The deny left eight OpenRouter free models (four Nemotron, two Gemma, LFM,
+Particle) unusable in every mode, but Tomáš wants Swarm to use every free model. An OpenCode
+instance whose config lets OpenRouter collect data now serves Swarm threads only.
+
+- Every OpenCode snapshot says whether OpenRouter may keep its requests (`dataCollection`),
+  read from the environment its server starts with, so Auto sees what OpenRouter is told.
+- Normal threads use only instances that say `deny`. An instance that says `allow`, or says
+  nothing, serves only a swarm, with any free model.
+- On a linked machine a swarm may name any free model; the peer decides whether it serves.
+
+**Proof.** Driver, runtime and picker tests: a normal thread naming a model on the open
+instance gets the private instance's model, a swarm gets the open one, and an instance that
+says nothing counts as open.
+**Next.** Tomáš adds an OpenCode instance labelled "Swarm" (id `opencode_swarm`) whose
+`OPENCODE_CONFIG_CONTENT` allows data collection; the four work projects switch it off first.
+
+## 2026-12-09 — Free workers first in every project that leaves them on
+
+**What and why.** On 2026-12-09 Auto's free workers ran 5 turns against about 39 lead-model
+turns, with OpenRouter's 1000 daily requests barely touched; the dashboard showed Claude W
+at 204.9M tokens for the day and OpenRouter at 32.6M. The picker and the caps were fine: the
+leads did not delegate, and a `delegate_task` with no target went to Hydrogen (8 of its 10
+daily turns), not to a free model.
+
+- A `delegate_task` with no target now picks a free OpenCode worker first, and Hydrogen only
+  where the project switches OpenCode off or no free worker has room.
+- Each Auto turn note says which default applies. `Free workers first` (the project leaves
+  an OpenCode instance on): every specified piece goes to a free worker whatever its size,
+  and reading too, before the lead opens more than three files, because a lead pays again
+  for everything it has read on each later turn. `Free workers are switched off in this
+  project`: the old triggers, and no swarm note even with the Swarm switch on.
+- The default still uses only models that do not train on inputs; Swarm stays the opt-in
+  for the rest and for more workers at once.
+
+**What did not work.** A free worker on `scaledown/toolcall` produced one import line in
+forty minutes on the wiring piece; the lead cancelled it and re-briefed the tests alone.
+**Proof.** Picker test for no target with OpenCode on and off, note tests for both defaults
+with and without Swarm and Super, and the turn-start test with the project switch.
+**Next.** Restart, install the matching `auto` skill text, and compare the OpenRouter and
+Claude token counts on the dashboard over a few days.
+
+## 2026-12-10 — Free-first live: what it changed, and where the free ceiling is
+
+**Numbers.** The free-first build went live at about 10:30. Before it that morning: 4
+free-worker turns against 31 lead turns. In the 90 minutes after: 21 against 21, and
+OpenRouter led the day's token list (91.2M, Claude W 90.2M, Claude B 73.2M).
+
+**The ceiling.** OpenRouter's free allowance is 1000 requests per UTC day for the whole
+account, and one worker turn makes dozens of requests: it was spent by noon after about 22
+worker turns. More free work in a day can only come from OpenCode Zen's free models, and
+DeepSeek V4.1 Flash hit Zen's own free limit the same afternoon after 8 turns.
+
+**Fixed.**
+
+- OpenRouter's daily-cap error names no reset, so T3 benched the pool for 30 minutes and
+  then sent workers back to fail again. The OpenCode adapter now reports the next 00:00 UTC
+  as the reset for a `free-models-per-day` failure, and the bench holds until then.
+- Auto Low, Medium and High vanished from the picker's Favorites when Claude A's Auto
+  instance was switched off, because the stars pointed at it. The pinned Auto rows now come
+  back from an instance the picker still offers, same driver first.
+
+**What did not work.** Three of five free workers today died on a provider's daily limit
+mid-task (two OpenRouter, one Zen); the lead re-briefed or finished each piece. Nothing
+restarts a failed worker on another free model.
+**Next.** Rebuild and restart. Open question for Tomáš: retry a limit-failed worker on
+another free model, and whether to trim the leads' own context, which is where most Claude
+tokens go.
+
+## 2026-12-10 — Lead context: auto-compact at 200k on the Claude leads
+
+**Why.** Free workers cut what a lead delegates, but most Claude tokens are the lead
+re-reading its own history. Claude W on 2026-12-10, from its session logs: 10 sessions, 1001
+API calls, 200.2M tokens, 97% of them cache reads. Context per call: median 182k, p75 258k,
+p90 336k, max 365k.
+
+**Decision (Tomáš).** "Auto-compact after" went from 400k to 200k on both Claude W instances
+and both Claude B ones. Tokens above a 200k line were 34.4M that day (17%); a 150k line
+would have saved 61.6M (31%) but compacts mid-task far more often, so 200k is the first
+step. No code change: it is the per-instance setting.
+
+**Next.** Compare tokens per lead turn over a few days; go to 150k only if summaries stay
+good enough to resume from.
+
+## 2026-12-10 — Worker retry: a failed free worker continues on another free model
+
+**Why.** Free workers died mid-task on provider limits (three of five that day), and the
+lead paid to re-brief or finish each piece.
+
+**What.** When an OpenCode execution of a delegated Auto worker fails, the adapter asks an
+optional `WorkerModelFallback` service once per turn. The server benches the failed pool
+(same cooldown rules as failover, now shared in `AutoWorkerBench`), picks another free model
+on the same instance with the delegation picker, switches the native session to it and sends
+a short "continue, do not redo finished steps" message instead of the brief. A Stop during
+the decision ends the turn as interrupted; if the retry fails too, failover benches the
+replacement. The next turn switches the session back to its own model.
+
+**Proof.** Adapter fallback tests 8/8 (2 fail with the fix reverted), adapter suite 218,
+fallback service 11, failover 22; changed-file tests 2820 pass.
+
+**Didn't work.** Free and Hydrogen reviews could not run: every free pool was capped or
+geo-blocked that day, so the concurrency review was done by the lead. An end-to-end replay
+test is parked (its OpenCode transcript does not match yet).
+
+**Next.** Rebuild the AppImage; watch the logs for "worker model fallback" on a real limit.

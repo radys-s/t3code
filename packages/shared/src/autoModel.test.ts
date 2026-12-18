@@ -8,12 +8,28 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isAutoOrchestratorOnlyTarget,
+  isAutoStrongWorker,
+  autoModelOptionDescriptors,
+  autoStateNote,
+  AUTO_REPLY_NOTE,
+  autoPickOptions,
+  isSuperAutoSelection,
+  pickSuperWorker,
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
+  autoDailyCap,
   autoLevelSelection,
+  autoOrchestratorNote,
+  isSwarmAutoSelection,
+  MANUAL_FREE_WORKERS_NOTE,
+  autoBenchPool,
   autoQuotaPool,
   isAutoModelSelection,
   isAutoModelSlug,
+  isAutoWorkerModelAllowed,
+  pickAutoWorker,
+  SCHOOL_WORKER_MODEL,
   resolveAutoModelSelection,
 } from "./autoModel.ts";
 
@@ -97,6 +113,115 @@ const routeTo = (providers: ReadonlyArray<ServerProvider>) =>
   resolveAutoModelSelection({ selection: auto(), providers, now })?.selection.instanceId;
 
 describe("resolveAutoModelSelection", () => {
+  it.each([
+    ["Fix the typo in README.md", false, "low"],
+    ["Co je inode?", false, "low"],
+    ["Translate this", true, "medium"],
+    ["Fix the typo and update the examples", false, "medium"],
+    ["Implement pagination", false, "medium"],
+    ["Design an architecture for background jobs", false, "high"],
+    ["Navrhni migraci databáze", false, "high"],
+    ["Opravit to na produkci", false, "high"],
+    ["Přidej autorizaci k API", false, "high"],
+    ["Co je špatně v tomhle kódu, proč to padá?", false, "medium"],
+    ["kde je chyba v synchronizaci", false, "medium"],
+    ["Co je proč", false, "medium"],
+    ["what is a mutex", false, "low"],
+    ["Fix a typo in README.md", false, "low"],
+    ["Hrozí ztrátě dat?", false, "high"],
+    ["Hrozí ztrátě citlivých dat?", false, "high"],
+    ["What is a race-condition?", false, "high"],
+    ["Co je příčina pádu?", false, "medium"],
+    ["what is the best way to design the sync layer?", false, "medium"],
+    ["auto high: what is a mutex", false, "high"],
+    ["Navrhni migraci databáze, auto low", false, "low"],
+    ["makej, auto max", false, "high"],
+    ["Fix the typo in auto-highlight.ts", false, "low"],
+  ] as const)("routes adaptive task %s to %s effort", (text, hasAttachments, expected) => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const route = resolveAutoModelSelection({
+      selection,
+      providers: [claude("claudeAuto", 10)],
+      now,
+      task: { text, hasAttachments },
+    });
+    expect(route?.level).toBe(expected);
+    expect(autoLevelSelection(route?.selection)).toEqual(selection);
+  });
+
+  it("keeps effort for continuations and retries and reclassifies new work", () => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const input = { providers: [claude("claudeAuto", 10)], now };
+    const high = resolveAutoModelSelection({
+      ...input,
+      selection,
+      task: { text: "Resolve the race condition" },
+    })?.selection;
+    expect(high).toBeDefined();
+    expect(resolveAutoModelSelection({ ...input, selection: high! })?.level).toBe("high");
+    const followup = { ...input, selection, current: high! };
+    expect(resolveAutoModelSelection({ ...followup, task: { text: "Continue." } })?.level).toBe(
+      "high",
+    );
+    for (const text of [
+      "ano, pokračuj",
+      "Yes, go ahead",
+      "udělej to",
+      "ok do it",
+      "yep, yep",
+      "jo, souhlas",
+    ]) {
+      expect(resolveAutoModelSelection({ ...followup, task: { text } })?.level).toBe("high");
+    }
+    const lowFollowup = {
+      ...followup,
+      current: { ...high!, options: [{ id: "auto", value: "low" }] },
+    };
+    expect(
+      resolveAutoModelSelection({ ...lowFollowup, task: { text: "ok, deploy to production" } })
+        ?.level,
+    ).toBe("high");
+    expect(
+      resolveAutoModelSelection({ ...lowFollowup, task: { text: "ok, now add pagination" } })
+        ?.level,
+    ).toBe("medium");
+    expect(
+      resolveAutoModelSelection({ ...followup, task: { text: "Where is the README?" } })?.level,
+    ).toBe("low");
+    expect(
+      resolveAutoModelSelection({
+        ...followup,
+        selection: { ...selection, model: "auto-low" },
+        task: { text: "Resolve the race condition" },
+      })?.level,
+    ).toBe("low");
+  });
+
+  it("keeps an Adaptive thread on its account when the effort level changes", () => {
+    const selection = { ...auto(), model: "auto-adaptive" };
+    const weeklyReset = inHours(100);
+    // A ranks first on a fresh route; the thread already runs on B.
+    const providers = [
+      withWeekly(claude("claudeAuto", 0), 10, weeklyReset),
+      withWeekly(claude("claudeAutoB", 30), 10, weeklyReset),
+    ];
+    const fresh = resolveAutoModelSelection({
+      selection,
+      providers,
+      now,
+      task: { text: "Resolve the race condition" },
+    });
+    const onB = resolveAutoModelSelection({
+      selection,
+      providers,
+      now,
+      current: { ...fresh!.selection, instanceId: ProviderInstanceId.make("claudeAutoB") },
+      task: { text: "Implement pagination" },
+    });
+    expect(onB).toMatchObject({ level: "medium", sticky: true });
+    expect(onB?.selection.instanceId).toBe("claudeAutoB");
+  });
+
   it("maps each level to its orchestrator model and effort, medium by default", () => {
     const providers = [claude("claudeAuto", 10)];
     expect(
@@ -162,18 +287,18 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("steps down to other subscriptions when both Claude accounts are exhausted", () => {
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+    const luna = {
+      ...claude("codex", 0, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6-luna", name: "GPT-6 Luna", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100), grok];
+    const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100), luna];
     expect(
       resolveAutoModelSelection({ selection: auto(), providers, now })?.selection,
     ).toMatchObject({
-      instanceId: "grok",
-      model: "grok-4.7",
+      instanceId: "codex",
+      model: "gpt-6-luna",
     });
   });
 
@@ -209,6 +334,22 @@ describe("resolveAutoModelSelection", () => {
     expect(route(97)).toBe("claudeAutoB");
   });
 
+  it("weighs each account's weekly pace by its plan size", () => {
+    // 2026-12-07: Pro B has 60% left for 65 h (0.92%/h) and the further-along 5-hour window. Max 5x
+    // W has 32% left for 52 h (0.62%/h of its own plan), which is 3.1%/h of a Pro plan.
+    const providers = (wPlanScale?: number) => {
+      const w = withWeekly(claude("claudeAutoW", 5), 68, inHours(52));
+      return [
+        withWeekly(claude("claudeAutoB", 60), 40, inHours(65)),
+        wPlanScale === undefined
+          ? w
+          : ({ ...w, usageLimits: { ...w.usageLimits, planScale: wPlanScale } } as ServerProvider),
+      ];
+    };
+    expect(routeTo(providers())).toBe("claudeAutoB");
+    expect(routeTo(providers(5))).toBe("claudeAutoW");
+  });
+
   it("ranks an account without weekly data after one with it", () => {
     // A's 5-hour window is further along, but A's weekly use is unknown, not 0%.
     const providers = [
@@ -238,9 +379,136 @@ describe("resolveAutoModelSelection", () => {
     );
   });
 
+  describe("Fable", () => {
+    // Shapes probed 2026-12-03: Pro reports no Fable allowance; the Team premium seat (W) does.
+    const fableWindow = (usedPercent: number) => ({
+      id: "seven_day_fable",
+      kind: "weekly",
+      label: "Weekly · Fable",
+      usedPercent,
+      resetsAt: inHours(124),
+    });
+    const proB = withWeekly(claude("claudeAutoB", 0), 14, inHours(137));
+    const maxW = withWindow(withWeekly(claude("claudeAutoW", 0), 2, inHours(124)), fableWindow(3));
+    const high = (providers: ReadonlyArray<ServerProvider>, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: auto("high"),
+        providers,
+        now,
+        ...(current ? { current } : {}),
+      });
+
+    it("runs Auto High on the account whose plan includes Fable", () => {
+      expect(high([proB, maxW])?.selection).toEqual({
+        instanceId: "claudeAutoW",
+        model: "claude-fable-5-2",
+        options: [
+          { id: "effort", value: "high" },
+          { id: "auto", value: "high" },
+        ],
+      });
+    });
+
+    it("keeps the Fable account for High: Medium takes Opus from the other plans", () => {
+      const medium = (providers: ReadonlyArray<ServerProvider>, current?: ModelSelection) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          providers,
+          now,
+          ...(current ? { current } : {}),
+        });
+      const proA = withWeekly(claude("claudeAuto", 0), 40, inHours(100));
+      // W is the furthest under its weekly pace, which used to win Medium's Opus.
+      const picked = medium([proA, proB, maxW])?.selection;
+      expect(picked?.model).toBe("claude-opus-5-5");
+      expect(picked?.instanceId).not.toBe("claudeAutoW");
+      const spent = (provider: ServerProvider) => withWeekly(provider, 97, inHours(100));
+      expect(medium([spent(proA), spent(proB), maxW])?.selection).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+      // A Medium thread parked on W moves back once a Pro account has room.
+      const onW = medium([spent(proA), spent(proB), maxW])!.selection;
+      expect(medium([proA, spent(proB), maxW], onW)).toMatchObject({
+        sticky: false,
+        selection: { instanceId: "claudeAuto" },
+      });
+      // High's own fallback may still use W's Opus when its Fable allowance is spent.
+      expect(high([spent(proB), withWindow(maxW, fableWindow(100))])?.selection).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+    });
+
+    it("frees the Fable account for Medium once Fable is spent until its reset", () => {
+      const proA = withWeekly(claude("claudeAuto", 0), 40, inHours(100));
+      const medium = (
+        providers: ReadonlyArray<ServerProvider>,
+        blocked?: (instanceId: string, model: string, pool: string) => boolean,
+      ) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          providers,
+          now,
+          ...(blocked ? { blocked } : {}),
+        })?.selection;
+      // W is the furthest under its weekly pace, and nothing is left to hold it for.
+      expect(medium([proA, proB, withWindow(maxW, fableWindow(100))])).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+      // A bench after a Fable limit failure counts too: the usage report may not show it yet.
+      const fableBenched = (instanceId: string, model: string) =>
+        instanceId === "claudeAutoW" && model === "claude-fable-5-2";
+      expect(medium([proA, proB, maxW], fableBenched)).toMatchObject({
+        instanceId: "claudeAutoW",
+        model: "claude-opus-5-5",
+      });
+    });
+
+    it("never routes Fable to a Pro account, which would bill it as credits", () => {
+      const fableSpent = withWindow(maxW, fableWindow(100));
+      for (const providers of [[proB], [proB, fableSpent]]) {
+        expect(high(providers)?.selection).toMatchObject({
+          model: "claude-opus-5-5",
+          options: [
+            { id: "effort", value: "max" },
+            { id: "auto", value: "high" },
+          ],
+        });
+      }
+      const onProFable = {
+        instanceId: ProviderInstanceId.make("claudeAutoB"),
+        model: "claude-fable-5-2",
+      };
+      expect(high([proB], onProFable)).toMatchObject({
+        sticky: false,
+        selection: { model: "claude-opus-5-5" },
+      });
+    });
+
+    it("moves a thread from Opus to Fable when its level becomes High", () => {
+      // The screenshot case: a thread on the plain ClaudeW login running Opus at medium.
+      const plainW = { ...maxW, instanceId: ProviderInstanceId.make("claudeAgent_claudew") };
+      const { displayName: _name, ...unaware } = plainW;
+      const onOpus = {
+        instanceId: ProviderInstanceId.make("claudeAgent_claudew"),
+        model: "claude-opus-5-5",
+        options: [
+          { id: "effort", value: "medium" },
+          { id: "auto", value: "medium" },
+        ],
+      };
+      expect(high([proB, unaware as ServerProvider, maxW], onOpus)).toMatchObject({
+        sticky: false,
+        selection: { instanceId: "claudeAutoW", model: "claude-fable-5-2" },
+      });
+    });
+  });
+
   it("counts a one-model weekly window only for that model", () => {
     // A's nearly spent Opus allowance resets late, so A has little Opus quota to lose. B's nearly
-    // spent allowance is Fable's, which does not slow B's Opus pace.
+    // spent allowance is Sonnet's, which does not slow B's Opus pace.
     const providers = [
       withWeekly(
         withWeekly(claude("claudeAuto", 50), 20, inHours(30)),
@@ -252,7 +520,7 @@ describe("resolveAutoModelSelection", () => {
         withWeekly(claude("claudeAutoB", 10), 50, inHours(100)),
         85,
         inHours(140),
-        "seven_day_fable",
+        "seven_day_sonnet",
       ),
     ];
     expect(routeTo(providers)).toBe("claudeAutoB");
@@ -261,9 +529,9 @@ describe("resolveAutoModelSelection", () => {
   it("checks room only against windows that limit the candidate model", () => {
     const weeklyReset = inHours(48);
     const a = withWindow(withWeekly(claude("claudeAuto", 50), 20, weeklyReset), {
-      id: "seven_day_fable",
+      id: "seven_day_sonnet",
       kind: "weekly",
-      label: "Weekly · Fable",
+      label: "Weekly · Sonnet",
       usedPercent: 95,
       resetsAt: weeklyReset,
     });
@@ -383,40 +651,28 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("does not let unknown usage pull a sticky thread off a known account", () => {
-    const openCode = {
-      ...claude("openCode", 10, false),
-      driver: ProviderDriverKind.make("opencode"),
+    const gpt = {
+      ...claude("codex", 10, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6-astra", name: "GPT-6 Astra", isCustom: false, capabilities: null }],
+    } as unknown as ServerProvider;
+    const agy = {
+      ...claude("agy", 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
       models: [
         {
-          slug: "opencode/big-pickle",
-          name: "Big Pickle",
+          slug: "claude-sonnet-4-6",
+          name: "Claude Sonnet 4.6",
           isCustom: false,
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "variant",
-                label: "Variant",
-                type: "select" as const,
-                options: [{ id: "medium", label: "medium" }],
-              },
-            ],
-          },
+          capabilities: null,
         },
       ],
-    } as unknown as ServerProvider;
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = {
-      instanceId: ProviderInstanceId.make("openCode"),
-      model: "opencode/big-pickle",
-    };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-astra" };
     expect(
-      resolveAutoModelSelection({ selection: auto(), providers: [grok, openCode], now, current }),
-    ).toMatchObject({ sticky: true, selection: { instanceId: "openCode" } });
+      resolveAutoModelSelection({ selection: auto(), providers: [agy, gpt], now, current }),
+    ).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
   });
 
   it("switches to the other account once a 5-hour or weekly window is 90% used", () => {
@@ -513,7 +769,7 @@ describe("resolveAutoModelSelection", () => {
     ).toBeNull();
   });
 
-  it("routes ChatGPT models by tier against Antigravity, Gemini Flash, Grok and the free models", () => {
+  it("routes ChatGPT models by tier against Antigravity and moves threads off worker models", () => {
     const other = (
       id: string,
       driver: string,
@@ -570,21 +826,47 @@ describe("resolveAutoModelSelection", () => {
       ],
     });
     expect(pick("high", without("gpt-6.2-astra"))?.model).toBe("gpt-6-astra");
-    // Sol shares its tier with Antigravity Opus 4.6; this Codex reports no usage, so the
-    // Antigravity pool under its daily budget wins. With usage reported, budgets decide.
+    // Without Astra, High leaves Codex for Antigravity Opus 4.6: Sol is not an orchestrator.
     expect(pick("high", without("gpt-6.2-astra", "gpt-6-astra"))?.model).toBe(
       "claude-opus-4-6-thinking",
     );
     expect(pick("medium", plus)).toMatchObject({
       instanceId: "codex",
-      model: "gpt-6.2-sol",
+      model: "gpt-6.2-astra",
       options: [
         { id: "reasoningEffort", value: "medium" },
         { id: "auto", value: "medium" },
       ],
     });
-    // GPT-6.1 Sol shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
-    expect(pick("medium", without("gpt-6.2-sol"))?.model).toBe("claude-opus-4-6-thinking");
+    // GPT-6 Astra shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
+    expect(pick("medium", without("gpt-6.2-astra"))?.model).toBe("claude-opus-4-6-thinking");
+    // A newer Astra in the Codex catalog takes the top slot, and a thread on the old one moves.
+    const withNewer = [...plus, "gpt-6.3-astra"];
+    expect(pick("medium", withNewer)?.model).toBe("gpt-6.3-astra");
+    expect(pick("high", withNewer)?.model).toBe("gpt-6.3-astra");
+    expect(
+      resolveAutoModelSelection({
+        selection: auto("medium"),
+        providers: [...claudeOut, other("codex", "codex", withNewer, "reasoningEffort")],
+        now,
+        current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" },
+      }),
+    ).toMatchObject({ sticky: false, selection: { model: "gpt-6.3-astra" } });
+    expect(isAutoStrongWorker("codex", "gpt-6.3-astra")).toBe(true);
+    expect(isAutoStrongWorker("codex", "gpt-6-astra")).toBe(false);
+    const sols = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"];
+    for (const level of ["high", "medium", "low"]) {
+      expect(pick(level, sols)?.instanceId).not.toBe("codex");
+    }
+    // A thread Auto parked on Sol earlier moves to Astra on its next message.
+    expect(
+      resolveAutoModelSelection({
+        selection: auto("medium"),
+        providers: [...claudeOut, other("codex", "codex", plus, "reasoningEffort")],
+        now,
+        current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      }),
+    ).toMatchObject({ sticky: false, selection: { model: "gpt-6.2-astra" } });
     // Low starts with Luna (Claude is out here).
     expect(pick("low", plus)).toMatchObject({
       instanceId: "codex",
@@ -610,7 +892,6 @@ describe("resolveAutoModelSelection", () => {
     }
     for (const [id, driver, model, option] of [
       ["agy", "antigravity", "claude-sonnet-4-6", "thinking_level"],
-      ["free", "opencode", "opencode/big-pickle", "variant"],
     ] as const) {
       expect(
         resolveAutoModelSelection({
@@ -622,7 +903,7 @@ describe("resolveAutoModelSelection", () => {
           now,
         })?.selection.instanceId,
       ).toBe("codex");
-      // Low starts with Sonnet 5.5 or Luna; Antigravity and the free models come after.
+      // Low starts with Sonnet 5.5 or Luna; Antigravity comes after.
       expect(
         resolveAutoModelSelection({
           selection: auto("low"),
@@ -633,13 +914,13 @@ describe("resolveAutoModelSelection", () => {
     }
 
     const codex = other("codex", "codex", "gpt-6-luna", "reasoningEffort");
-    const free = other("free", "opencode", "opencode/beam-free", "variant");
+    const free = other("free", "opencode", "opencode/hy4-flash-free", "variant");
     const codexWithRoom = { ...codex, usageLimits: claude("fixture", 15).usageLimits };
     expect(
       resolveAutoModelSelection({
         selection: auto("medium"),
         providers: [free, codexWithRoom],
-        current: { instanceId: free.instanceId, model: "opencode/beam-free" },
+        current: { instanceId: free.instanceId, model: "opencode/hy4-flash-free" },
         now,
       })?.selection.instanceId,
     ).toBe("codex");
@@ -648,17 +929,34 @@ describe("resolveAutoModelSelection", () => {
     const route = (providers: ServerProvider[]) =>
       resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection;
 
-    // Gemini Flash outranks Grok at high (Grok failed the hard test in MODELS.md).
-    expect(route([...claudeOut, gemini, grok, codex])?.instanceId).toBe("antigravity");
-    expect(route([...claudeOut, grok, codex])?.instanceId).toBe("grok");
-    expect(route([...claudeOut, gemini])).toMatchObject({
-      instanceId: "antigravity",
-      model: "gemini-3.8-flash",
-      options: [
-        { id: "thinking_level", value: "high" },
-        { id: "auto", value: "high" },
-      ],
-    });
+    // Workers never orchestrate: with Claude out, high falls to Luna, not Flash or Grok.
+    expect(route([...claudeOut, gemini, grok, codex])?.instanceId).toBe("codex");
+  });
+
+  it("never puts a thread on a worker-only model", () => {
+    const worker = (id: string, driver: string, slug: string) =>
+      ({
+        ...claude(id, 0, false),
+        driver: ProviderDriverKind.make(driver),
+        models: [{ slug, name: slug, isCustom: false, capabilities: null }],
+        usageLimits: undefined,
+      }) as unknown as ServerProvider;
+    const workers = [
+      worker("free", "opencode", "opencode/mimo-v2.6-flash-free"),
+      worker("deepseek", "opencode", "opencode/deepseek-v4.1-flash-free"),
+      worker("grok", "grok", "grok-4.7"),
+      worker("agyFlash", "antigravity", "gemini-3.8-flash"),
+      worker("agyOss", "antigravity", "gpt-oss-120b-medium"),
+      {
+        ...claude("haiku", 0),
+        models: [{ slug: "claude-haiku-5-5", name: "Haiku", isCustom: false, capabilities: null }],
+      } as unknown as ServerProvider,
+    ];
+    for (const level of ["high", "medium", "low"]) {
+      expect(
+        resolveAutoModelSelection({ selection: auto(level), providers: workers, now }),
+      ).toBeNull();
+    }
   });
 
   it("prefers Hydrogen before Antigravity Claude and skips DeepSeek at every Auto level", () => {
@@ -861,25 +1159,25 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("returns from a weaker fallback once a better model has room again", () => {
-    const grok = {
-      ...claude("grok", 0, false),
-      driver: ProviderDriverKind.make("grok"),
-      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+    const luna = {
+      ...claude("codex", 0, false),
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-6-luna", name: "GPT-6 Luna", isCustom: false, capabilities: null }],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = { instanceId: ProviderInstanceId.make("grok"), model: "grok-4.7" };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
     const resolve = (claudeUsed: number) =>
       resolveAutoModelSelection({
         selection: auto(),
-        providers: [claude("claudeAuto", claudeUsed), grok],
+        providers: [claude("claudeAuto", claudeUsed), luna],
         now,
         current,
       });
-    // Claude is back: the thread leaves Grok.
+    // Claude is back: the thread leaves Luna.
     expect(resolve(10)).toMatchObject({ sticky: false, selection: { instanceId: "claudeAuto" } });
     // Claude is nearly out or exhausted: no hop back that would fail again at once.
-    expect(resolve(95)).toMatchObject({ sticky: true, selection: { instanceId: "grok" } });
-    expect(resolve(100)).toMatchObject({ sticky: true, selection: { instanceId: "grok" } });
+    expect(resolve(95)).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
+    expect(resolve(100)).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
   });
 
   it("returns null when nothing is usable", () => {
@@ -1003,6 +1301,30 @@ describe("resolveAutoModelSelection", () => {
     });
   });
 
+  it("benches only the Claude model whose weekly allowance ran out", () => {
+    const weeklyReset = inHours(48);
+    const opusOut = withWindow(withWeekly(claude("claudeAuto", 40), 60, weeklyReset), {
+      id: "seven_day_opus",
+      kind: "weekly",
+      label: "Weekly · Opus",
+      usedPercent: 100,
+      resetsAt: weeklyReset,
+    });
+    expect(autoBenchPool(opusOut, "claude-opus-5-5", now)).toBe("claude-opus-5-5");
+    // The 5-hour window covers the whole account.
+    expect(autoBenchPool(claude("claudeAuto", 100), "claude-opus-5-5", now)).toBe("*");
+    expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+  });
+
+  it("benches only the model when its limit resets after every window the account reports", () => {
+    // Pro bills Fable from paid credits that reset at the month's end; the account has room.
+    const pro = withWeekly(claude("claudeAgent_2", 79), 24, inHours(121));
+    const monthEnd = Date.parse(inHours(27 * 24));
+    expect(autoBenchPool(pro, "claude-fable-5-2", now, monthEnd)).toBe("claude-fable-5-2");
+    expect(autoBenchPool(pro, "claude-fable-5-2", now, Date.parse(inHours(121)))).toBe("*");
+    expect(autoBenchPool(pro, "claude-fable-5-2", now)).toBe("*");
+  });
+
   it("maps Antigravity models to their quota pools and other providers to the whole account", () => {
     // Hydrogen and Flash share one quota; Claude 4.6 and GPT-OSS share the third-party one.
     expect(autoQuotaPool("antigravity", "gemini-4-hydrogen")).toBe("gemini");
@@ -1010,9 +1332,913 @@ describe("resolveAutoModelSelection", () => {
     expect(autoQuotaPool("antigravity", "claude-opus-4-6-thinking")).toBe("third-party");
     expect(autoQuotaPool("antigravity", "claude-sonnet-4-6")).toBe("third-party");
     expect(autoQuotaPool("antigravity", "gpt-oss-120b-medium")).toBe("third-party");
-    // Claude Agent lists Opus 4.6 too, and a Claude limit covers the whole account.
-    expect(autoQuotaPool("claudeAgent", "claude-opus-4-6")).toBe("*");
-    expect(autoQuotaPool("claudeAgent", "claude-opus-5-5")).toBe("*");
     expect(autoQuotaPool("codex", "gpt-6.2-sol")).toBe("*");
+  });
+});
+
+describe("pickAutoWorker", () => {
+  describe("on Claude", () => {
+    // Weekly use and resets as probed 2026-12-03: A spent, B a little ahead, W far ahead.
+    const plainA = withWeekly(claude("claudeAgent", 0, false), 100, inHours(40));
+    const plainB = withWeekly(claude("claudeAgent_2", 0, false), 14, inHours(137));
+    const plainW = withWeekly(claude("claudeAgent_claudew", 0, false), 2, inHours(124));
+    const autoW = withWeekly(claude("claudeAutoW", 0), 2, inHours(124));
+    const pick = (providers: ReadonlyArray<ServerProvider>) =>
+      pickAutoWorker({
+        providers,
+        driver: "claudeAgent",
+        now,
+        turnsToday: () => 0,
+        blocked: () => false,
+      });
+
+    it("runs Sonnet on the plain login furthest ahead of its weekly pace", () => {
+      expect(pick([plainA, plainB, autoW, plainW])).toEqual({
+        instanceId: "claudeAgent_claudew",
+        model: "claude-sonnet-5-5",
+      });
+    });
+
+    it("leaves the second half of a login's session to the orchestrator on it", () => {
+      // W's Sonnet workers once spent its session to 91% while its Fable orchestrator ran there.
+      const busyW = withWeekly(claude("claudeAgent_claudew", 60, false), 2, inHours(124));
+      expect(pick([plainA, plainB, busyW])).toEqual({
+        instanceId: "claudeAgent_2",
+        model: "claude-sonnet-5-5",
+      });
+    });
+
+    it("spends no quota that is behind an even pace, unknown, or on an Auto login", () => {
+      const behind = withWeekly(claude("claudeAgent_2", 0, false), 80, inHours(100));
+      const unknown = claude("claudeAgent", 0, false);
+      expect(pick([behind, unknown, autoW])).toBeNull();
+    });
+  });
+
+  const workModel = (slug: string) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  });
+  const opencodeProvider = (
+    id: string,
+    slugs: ReadonlyArray<string>,
+    dataCollection: "deny" | "allow" = "deny",
+  ): ServerProvider =>
+    ({
+      ...claude(id, 0, false),
+      driver: ProviderDriverKind.make("opencode"),
+      models: slugs.map(workModel),
+      usageLimits: undefined,
+      dataCollection,
+    }) as unknown as ServerProvider;
+  const antigravityProvider = (
+    id: string,
+    slugs: ReadonlyArray<string> = ["gemini-4-hydrogen"],
+  ): ServerProvider =>
+    ({
+      ...claude(id, 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: slugs.map(workModel),
+      usageLimits: undefined,
+    }) as unknown as ServerProvider;
+  const turnsFrom =
+    (turns: Record<string, number>) =>
+    (instanceId: string, pool: string): number =>
+      turns[`${instanceId}|${pool}`] ?? 0;
+  const never = () => false;
+
+  it("takes the school server first and free models once it is benched", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/hy4-flash-free",
+        SCHOOL_WORKER_MODEL,
+        "openrouter/recursive/flint-v1.1:free",
+      ]),
+    ];
+    const pick = (blocked: (instanceId: string, pool: string) => boolean) =>
+      pickAutoWorker({ providers, driver: "opencode", now, turnsToday: () => 0, blocked });
+    expect(pick(never)).toEqual({ instanceId: "free", model: SCHOOL_WORKER_MODEL });
+    expect(pick((_, pool) => pool === SCHOOL_WORKER_MODEL)?.model).not.toBe(SCHOOL_WORKER_MODEL);
+    // Its own pool: a school 429 benches only the school model, not the whole instance.
+    expect(autoQuotaPool("opencode", SCHOOL_WORKER_MODEL)).toBe(SCHOOL_WORKER_MODEL);
+    expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
+  });
+
+  it("spreads untargeted jobs over school, OpenRouter and Zen before reusing a model", () => {
+    const router = "openrouter/recursive/flint-v1.1:free";
+    const zen = "opencode/mimo-v2.6-flash-free";
+    const providers = [opencodeProvider("free", [zen, router, SCHOOL_WORKER_MODEL])];
+    const turns: Record<string, number> = {};
+    for (const model of [SCHOOL_WORKER_MODEL, router, zen, SCHOOL_WORKER_MODEL]) {
+      const pick = pickAutoWorker({
+        providers,
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom(turns),
+        blocked: never,
+      });
+      expect(pick?.model).toBe(model);
+      turns[`free|${model}`] = 1;
+      if (model === router) turns["free|openrouter"] = 1;
+    }
+  });
+
+  it("returns a named opencode model that still has budget", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/deepseek-v4.1-flash-free",
+      ]),
+    ];
+    // The other model is less used, but the named one has room, so the pick stays as named.
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/mimo-v2.6-flash-free" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/mimo-v2.6-flash-free": 20,
+          "free|opencode/deepseek-v4.1-flash-free": 0,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/mimo-v2.6-flash-free" });
+  });
+
+  it("moves a named opencode model at its daily cap to the model with the most budget left", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/hy4-flash-free",
+      ]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/mimo-v2.6-flash-free" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/mimo-v2.6-flash-free": 100,
+          "free|opencode/deepseek-v4.1-flash-free": 40,
+          "free|opencode/hy4-flash-free": 10,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/hy4-flash-free" });
+  });
+
+  it("moves off a named opencode model that is blocked", () => {
+    const providers = [
+      opencodeProvider("free", ["opencode/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/hy4-flash-free" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (instanceId, pool) => instanceId === "free" && pool === "opencode/hy4-flash-free",
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
+  });
+
+  it("keeps a retry on its instance and off the model that failed", () => {
+    const failed = "opencode/deepseek-v4.1-flash-free";
+    const other = "opencode/hy4-flash-free";
+    const providers = [
+      opencodeProvider("first", [failed, other]),
+      opencodeProvider("second", [other]),
+    ];
+    const input = {
+      providers,
+      requested: { instanceId: "first", model: failed },
+      now,
+      blocked: never,
+    };
+    // As named, the failed model runs on its own instance.
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({}) })).toEqual({
+      instanceId: "first",
+      model: failed,
+    });
+    // A retry skips it, takes the other model there, and never moves to the second instance.
+    expect(
+      pickAutoWorker({
+        ...input,
+        excludeModel: failed,
+        onlyInstanceId: "first",
+        turnsToday: turnsFrom({}),
+      }),
+    ).toEqual({ instanceId: "first", model: other });
+    // With that instance out of budget the retry stops instead of spilling over.
+    expect(
+      pickAutoWorker({
+        ...input,
+        excludeModel: failed,
+        onlyInstanceId: "first",
+        turnsToday: turnsFrom({ "first|opencode/hy4-flash-free": 100 }),
+      }),
+    ).toBeNull();
+  });
+
+  it("picks the Antigravity account with the most Hydrogen budget left when no target is named", () => {
+    const providers = [antigravityProvider("agyA"), antigravityProvider("agyB")];
+    expect(
+      pickAutoWorker({
+        providers,
+        now,
+        turnsToday: turnsFrom({ "agyA|gemini": 5, "agyB|gemini": 2 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "agyB", model: "gemini-4-hydrogen" });
+  });
+
+  it("balances a model-only target across instances running that model", () => {
+    const model = "opencode/deepseek-v4.1-flash-free";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("first", [model, "opencode/hy4-flash-free"]),
+          opencodeProvider("second", [model]),
+        ],
+        driver: "opencode",
+        requested: { model },
+        now,
+        turnsToday: turnsFrom({
+          "first|opencode/deepseek-v4.1-flash-free": 90,
+          "second|opencode/deepseek-v4.1-flash-free": 20,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "second", model });
+  });
+
+  it("uses the best eligible model on a requested instance when no model is named", () => {
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("first", [
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
+          ]),
+          opencodeProvider("second", ["opencode/deepseek-v4.1-flash-free"]),
+        ],
+        requested: { instanceId: "first" },
+        now,
+        turnsToday: turnsFrom({
+          "first|opencode/deepseek-v4.1-flash-free": 90,
+          "first|opencode/hy4-flash-free": 20,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "first", model: "opencode/hy4-flash-free" });
+  });
+
+  it("returns null for a requested orchestrator instance", () => {
+    const providers = [
+      claude("claudeAuto", 10),
+      opencodeProvider("free", ["opencode/hy4-flash-free"]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "claudeAuto", model: "claude-opus-5-5" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: never,
+      }),
+    ).toBeNull();
+  });
+
+  it("returns null when every candidate is out of budget", () => {
+    const providers = [
+      opencodeProvider("free", ["opencode/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"]),
+    ];
+    expect(
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "free", model: "opencode/hy4-flash-free" },
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/hy4-flash-free": 100,
+          "free|opencode/deepseek-v4.1-flash-free": 100,
+        }),
+        blocked: never,
+      }),
+    ).toBeNull();
+  });
+
+  it("uses a named OpenRouter free worker until the shared pool reaches its cap", () => {
+    const model = "openrouter/recursive/flint-v1.1:free";
+    const fallback = "opencode/deepseek-v4.1-flash-free";
+    const input = {
+      providers: [
+        opencodeProvider("free", [model, "openrouter/scaledown/toolcall:free", fallback]),
+      ],
+      requested: { instanceId: "free", model },
+      now,
+      blocked: never,
+    };
+    expect(pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 999 }) })).toEqual(
+      {
+        instanceId: "free",
+        model,
+      },
+    );
+    expect(
+      pickAutoWorker({ ...input, turnsToday: turnsFrom({ "free|openrouter": 1000 }) }),
+    ).toEqual({
+      instanceId: "free",
+      model: fallback,
+    });
+  });
+
+  it("prioritizes OpenRouter free over Zen free when no model is requested", () => {
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", ["opencode/deepseek-v4.1-flash-free", openrouter])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({
+          "free|opencode/deepseek-v4.1-flash-free": 0,
+          "free|openrouter": 10,
+        }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: openrouter });
+  });
+
+  it("spreads a no-model OpenRouter pick to the model with fewer turns today, catalog order on a tie", () => {
+    const first = "openrouter/recursive/flint-v1.1:free";
+    const second = "openrouter/scaledown/toolcall:free";
+    const pick = (turns: Record<string, number>) =>
+      pickAutoWorker({
+        providers: [opencodeProvider("free", [first, second])],
+        driver: "opencode",
+        now,
+        // The same shared "openrouter" pool count for both; only the per-model counts differ.
+        turnsToday: turnsFrom({ "free|openrouter": 5, ...turns }),
+        blocked: never,
+      });
+    // The first model has more turns under its own key today, so the second goes first.
+    expect(pick({ [`free|${first}`]: 4, [`free|${second}`]: 1 })).toEqual({
+      instanceId: "free",
+      model: second,
+    });
+    // Equal per-model counts keep catalog order.
+    expect(pick({ [`free|${first}`]: 2, [`free|${second}`]: 2 })).toEqual({
+      instanceId: "free",
+      model: first,
+    });
+  });
+
+  it("falls back to Zen free after OpenRouter allowance is exhausted when no model is requested", () => {
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", ["opencode/deepseek-v4.1-flash-free", openrouter])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({ "free|openrouter": 1000 }),
+        blocked: never,
+      }),
+    ).toEqual({ instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" });
+  });
+
+  it("for an unavailable explicit OpenRouter model, prefers another OpenRouter worker over Zen", () => {
+    const requested = "openrouter/recursive/flint-v1.1:free";
+    const otherOpenRouter = "openrouter/scaledown/toolcall:free";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("a", [requested, "opencode/deepseek-v4.1-flash-free"]),
+          opencodeProvider("b", [otherOpenRouter]),
+        ],
+        requested: { instanceId: "a", model: requested },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (instanceId, pool) => instanceId === "a" && pool === "openrouter",
+      }),
+    ).toEqual({ instanceId: "b", model: otherOpenRouter });
+  });
+
+  it("moves a job from a benched Zen model to OpenRouter before another Zen model", () => {
+    const openrouter = "openrouter/recursive/flint-v1.1:free";
+    expect(
+      pickAutoWorker({
+        providers: [
+          opencodeProvider("free", [
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
+            openrouter,
+          ]),
+        ],
+        requested: { instanceId: "free", model: "opencode/deepseek-v4.1-flash-free" },
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (_instanceId, pool) => pool === "opencode/deepseek-v4.1-flash-free",
+      }),
+    ).toEqual({ instanceId: "free", model: openrouter });
+  });
+
+  it("skips an OpenRouter free model that is benched on its own", () => {
+    const first = "openrouter/recursive/flint-v1.1:free";
+    const second = "openrouter/scaledown/toolcall:free";
+    expect(
+      pickAutoWorker({
+        providers: [opencodeProvider("free", [first, second])],
+        driver: "opencode",
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: (_instanceId, pool) => pool === first,
+      }),
+    ).toEqual({ instanceId: "free", model: second });
+  });
+
+  it("benches one OpenRouter free model for its upstream's limit and the pool for the account's", () => {
+    const model = "openrouter/recursive/flint-v1.1:free";
+    const provider = opencodeProvider("free", [model]);
+    expect(autoBenchPool(provider, model, now, undefined, "Provider returned error")).toBe(model);
+    expect(
+      autoBenchPool(provider, model, now, undefined, "Rate limit exceeded: free-models-per-day"),
+    ).toBe("openrouter");
+    expect(autoBenchPool(provider, "opencode/hy4-flash-free", now)).toBe("opencode/hy4-flash-free");
+  });
+
+  it("maps each driver and model to its daily turn cap", () => {
+    expect(autoDailyCap("opencode", "opencode/gpt-5")).toBeUndefined();
+    expect(autoDailyCap("opencode", "openrouter/anthropic/claude-sonnet-4")).toBeUndefined();
+    expect(autoDailyCap("opencode", "opencode/hy4-flash-free")).toBe(100);
+    expect(autoDailyCap("opencode", "openrouter/x:free")).toBe(1000);
+    expect(autoDailyCap("antigravity", "gemini-4-hydrogen")).toBe(10);
+    expect(autoDailyCap("codex", "gpt-6-luna")).toBeUndefined();
+  });
+
+  it("keeps a normal thread's workers on free models that do not train on inputs", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/big-pickle",
+        "opencode/flint-40b-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "opencode/deepseek-v4.1-flash-free",
+      ]),
+    ];
+    const input = (requested?: { model: string }) => ({
+      providers,
+      driver: "opencode",
+      ...(requested ? { requested } : {}),
+      now,
+      turnsToday: turnsFrom({}),
+      blocked: never,
+    });
+    expect(pickAutoWorker(input())).toEqual({
+      instanceId: "free",
+      model: "opencode/deepseek-v4.1-flash-free",
+    });
+    expect(pickAutoWorker(input({ model: "opencode/big-pickle" }))).toEqual({
+      instanceId: "free",
+      model: "opencode/deepseek-v4.1-flash-free",
+    });
+  });
+
+  it("gives a swarm thread's workers Zen's other free models too, but no OpenRouter model outside the list", () => {
+    const providers = [
+      opencodeProvider("free", [
+        "opencode/big-pickle",
+        "opencode/flint-40b-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "opencode/deepseek-v4.1-flash-free",
+        "openrouter/recursive/flint-v1.1:free",
+      ]),
+    ];
+    const input = (requested?: { model: string }) => ({
+      providers,
+      driver: "opencode",
+      swarm: true,
+      ...(requested ? { requested } : {}),
+      now,
+      turnsToday: turnsFrom({}),
+      blocked: never,
+    });
+    expect(pickAutoWorker(input({ model: "opencode/big-pickle" }))).toEqual({
+      instanceId: "free",
+      model: "opencode/big-pickle",
+    });
+    expect(
+      pickAutoWorker(input({ model: "openrouter/nvidia/nemotron-3.5-lightning:free" })),
+    ).toEqual({ instanceId: "free", model: "openrouter/recursive/flint-v1.1:free" });
+  });
+
+  it("counts OpenRouter's free router against the shared OpenRouter pool", () => {
+    expect(autoQuotaPool("opencode", "openrouter/openrouter/free")).toBe("openrouter");
+    expect(autoDailyCap("opencode", "openrouter/openrouter/free")).toBe(1000);
+  });
+
+  it("gives an OpenCode instance that lets OpenRouter keep requests only to a swarm", () => {
+    const nemotron = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+    const deepseek = "opencode/deepseek-v4.1-flash-free";
+    const open = opencodeProvider("open", [nemotron, deepseek], "allow");
+    const pick = (providers: ReadonlyArray<ServerProvider>, swarm: boolean) =>
+      pickAutoWorker({
+        providers,
+        requested: { instanceId: "open", model: nemotron },
+        swarm,
+        now,
+        turnsToday: turnsFrom({}),
+        blocked: never,
+      });
+    const providers = [opencodeProvider("private", [deepseek]), open];
+    expect(pick(providers, false)).toEqual({ instanceId: "private", model: deepseek });
+    expect(pick(providers, true)).toEqual({ instanceId: "open", model: nemotron });
+    // An instance that does not say how OpenRouter treats its requests counts as one that keeps them.
+    const { dataCollection: _dataCollection, ...unknown } = open;
+    expect(pick([unknown], false)).toBeNull();
+    expect(pick([unknown], true)).toEqual({ instanceId: "open", model: nemotron });
+  });
+
+  it("lets a swarm name any free OpenCode model on another machine, and a normal thread the list", () => {
+    const nemotron = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+    expect(isAutoWorkerModelAllowed("opencode", nemotron, false)).toBe(false);
+    expect(isAutoWorkerModelAllowed("opencode", nemotron, true)).toBe(true);
+    expect(isAutoWorkerModelAllowed("opencode", "opencode/deepseek-v4.1-flash-free", false)).toBe(
+      true,
+    );
+    expect(isAutoWorkerModelAllowed("opencode", "opencode/gpt-5", true)).toBe(false);
+  });
+});
+
+describe("Auto switches", () => {
+  const providers = [withWeekly(claude("claudeAuto", 10), 10, inHours(100))];
+  const route = (level: string, text?: string, current?: ModelSelection) =>
+    resolveAutoModelSelection({
+      selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: `auto-${level}` },
+      providers,
+      now,
+      ...(text === undefined ? {} : { task: { text } }),
+      ...(current === undefined ? {} : { current }),
+    })!.selection;
+  const effort = (selection: ModelSelection) =>
+    selection.options?.find((option) => option.id === "effort")?.value;
+
+  it("writes a plan-mode turn one effort step up, on the same model", () => {
+    const plan = (level: string, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: `auto-${level}` },
+        providers,
+        now,
+        planning: true,
+        ...(current === undefined ? {} : { current }),
+      })!.selection;
+    for (const level of ["low", "medium", "high"]) {
+      const base = route(level);
+      const planned = plan(level);
+      expect(planned.model).toBe(base.model);
+      expect(effort(planned)).toBe(
+        { low: "medium", medium: "high", xhigh: "max", max: "max" }[String(effort(base))],
+      );
+    }
+    // Leaving plan mode re-routes the sticky model back to its base effort.
+    const medium = plan("medium");
+    expect(effort(route("medium", undefined, medium))).toBe("medium");
+  });
+
+  it("turns Super on at High only, by keyword or switch, until auto normal", () => {
+    const strong = route("high", "auto super: build the importer");
+    expect(isSuperAutoSelection(strong)).toBe(true);
+    // Super is its own switch: it neither changes the effort nor turns the swarm on.
+    expect([effort(strong), isSwarmAutoSelection(strong)]).toEqual(["max", false]);
+    expect(isSuperAutoSelection(route("high", "continue", strong))).toBe(true);
+    expect(autoLevelSelection(strong)).toMatchObject({
+      model: "auto-high",
+      options: [{ id: "autoSuper", value: true }],
+    });
+    expect(isSuperAutoSelection(route("high", "auto normal", strong))).toBe(false);
+    expect(isSuperAutoSelection(route("medium", "auto super"))).toBe(false);
+    expect(isSuperAutoSelection(route("high", "why is auto super so slow?"))).toBe(false);
+
+    const both = route("high", "auto swarm", strong);
+    expect([isSwarmAutoSelection(both), isSuperAutoSelection(both)]).toEqual([true, true]);
+    expect(autoStateNote(both, true)).toContain("Auto workers: swarm.");
+    expect(autoStateNote(both, true)).toContain("Auto workers: super.");
+    expect(autoStateNote(route("high", "fix it"), true)).toBe(
+      "Auto level: high.\n\nAuto workers: normal. Swarm and Super are off.\n\n" +
+        "Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to 6 workers at once. Delegate independent work whenever it is ready without asking. Give every worker a goal, scope and check. Fill available slots and refill them as jobs finish. Never duplicate work. Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.\n\n" +
+        "These Auto lines replace any earlier ones, including those in your system prompt.\n\n" +
+        AUTO_REPLY_NOTE,
+    );
+    expect(
+      autoStateNote(
+        {
+          instanceId: ProviderInstanceId.make("claudeAuto"),
+          model: "claude-opus-5-5",
+        },
+        true,
+      ),
+    ).toBeUndefined();
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: true, freeWorkers: true }),
+    ).toContain("Auto workers: super.");
+    expect(
+      autoOrchestratorNote("medium", { swarm: false, strong: true, freeWorkers: true }),
+    ).not.toContain("Auto workers: super.");
+
+    const switched = resolveAutoModelSelection({
+      selection: {
+        instanceId: ProviderInstanceId.make("claudeAuto"),
+        model: "auto-high",
+        options: [{ id: "autoSuper", value: true }],
+      },
+      providers,
+      now,
+    })!.selection;
+    expect(isSuperAutoSelection(switched)).toBe(true);
+    expect(autoModelOptionDescriptors("auto-high").map((option) => option.id)).toEqual([
+      "autoSwarm",
+      "autoSuper",
+    ]);
+    expect(autoModelOptionDescriptors("auto-medium").map((option) => option.id)).toEqual([
+      "autoSwarm",
+    ]);
+    // The switch says how many workers that level's swarm runs.
+    expect(
+      ["auto-low", "auto-medium", "auto-high", "auto-adaptive"].map(
+        (slug) => autoModelOptionDescriptors(slug)[0]?.description,
+      ),
+    ).toEqual([
+      "Up to 3 free workers at once. The lead still plans and reviews.",
+      "Up to 10 free workers at once. The lead still plans and reviews.",
+      "Up to 10 free workers at once. The lead still plans and reviews.",
+      "Many free workers at once. The lead still plans and reviews.",
+    ]);
+  });
+
+  it("gives a Super thread strong workers only on accounts with quota to spare", () => {
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-astra", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-fable-5-2", true)).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking", true)).toBe(
+      true,
+    );
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-astra", true)).toBe(true);
+    for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5"]) {
+      expect(isAutoOrchestratorOnlyTarget("claudeAgent", model, true)).toBe(false);
+    }
+
+    const login = (id: string, fiveHourUsed: number, weeklyUsed: number, name = id) => ({
+      ...withWeekly(claude(id, fiveHourUsed), weeklyUsed, inHours(84)),
+      displayName: name,
+    });
+    const pick = (logins: ReadonlyArray<ServerProvider>, model: string) =>
+      pickSuperWorker({
+        providers: logins,
+        driver: "claudeAgent",
+        model,
+        now,
+        blocked: () => false,
+      })?.instanceId;
+    const sonnet = "claude-sonnet-5-5";
+    // The login with a Fable allowance carries the orchestrator, so another one goes first.
+    const w = withWindow(login("w", 5, 5), {
+      id: "seven_day_fable",
+      kind: "weekly",
+      label: "Weekly · Fable",
+      usedPercent: 3,
+      resetsAt: inHours(84),
+    });
+    expect(pick([w, login("a", 40, 30)], sonnet)).toBe("a");
+    expect(pick([w, login("a", 80, 30)], sonnet)).toBe("w");
+    // An "Auto…" instance carries the orchestrator prompt and never runs a worker.
+    expect(pick([login("auto", 5, 5, "Auto W")], sonnet)).toBeUndefined();
+    // Half the week is left: 30% used is ahead of pace, 60% is behind and has no Opus to spare.
+    expect(pick([login("a", 10, 30)], "claude-opus-5-5")).toBe("a");
+    expect(pick([login("a", 10, 60)], "claude-opus-5-5")).toBeUndefined();
+    expect(pick([login("a", 10, 60)], sonnet)).toBe("a");
+  });
+
+  it("turns the swarm on when the message says auto swarm, at the level's own effort", () => {
+    expect(effort(route("high", "fix the tests"))).toBe("max");
+    for (const text of [
+      "auto swarm: fix the tests",
+      "Auto high swarm",
+      "auto-swarm-high please",
+      // A message pasted with Windows line endings.
+      "refactor it\r\nand make it auto swarm\r\nthanks",
+    ]) {
+      const swarm = route("high", text);
+      // The lead keeps its effort: its review is the quality gate for many weak workers.
+      expect([text, effort(swarm), isSwarmAutoSelection(swarm)]).toEqual([text, "max", true]);
+    }
+    expect(effort(route("medium", "auto swarm"))).toBe(effort(route("medium", "fix it")));
+    expect(isSwarmAutoSelection(route("low", "auto swarm"))).toBe(true);
+  });
+
+  it("is not switched on by words that only contain it", () => {
+    for (const text of [
+      "use a swarm",
+      "auto swarming",
+      "semi-auto swarm",
+      // A mention inside a sentence is not a command.
+      "why did auto swarm switch on by itself?",
+      "the auto high swarm keyword needs a test",
+      "autoswarm",
+      // The switch's old name is no longer a command.
+      "auto fast",
+    ]) {
+      expect([text, isSwarmAutoSelection(route("high", text))]).toEqual([text, false]);
+    }
+  });
+
+  it("stays on for the thread until auto normal, and a selection can set it either way", () => {
+    const swarm = route("high", "auto swarm");
+    expect(isSwarmAutoSelection(route("high", "continue", swarm))).toBe(true);
+    expect(isSwarmAutoSelection(route("high", undefined, swarm))).toBe(true);
+    // The picker reads the switch back from the routed thread.
+    expect(autoLevelSelection(swarm)).toMatchObject({
+      model: "auto-high",
+      options: [{ id: "autoSwarm", value: true }],
+    });
+    expect(isSwarmAutoSelection(route("high", "auto normal", swarm))).toBe(false);
+    const picked = (value: boolean, current?: ModelSelection) =>
+      resolveAutoModelSelection({
+        selection: {
+          instanceId: ProviderInstanceId.make("claudeAuto"),
+          model: "auto-high",
+          options: [{ id: "autoSwarm", value }],
+        },
+        providers,
+        now,
+        ...(current === undefined ? {} : { current }),
+      })!.selection;
+    expect(isSwarmAutoSelection(picked(true))).toBe(true);
+    expect(isSwarmAutoSelection(picked(false, swarm))).toBe(false);
+  });
+
+  it("names the level next to the switch on Adaptive", () => {
+    const adaptive = resolveAutoModelSelection({
+      selection: { instanceId: ProviderInstanceId.make("claudeAuto"), model: "auto-adaptive" },
+      providers,
+      now,
+      task: { text: "auto swarm high: rename the helper" },
+    });
+    expect([adaptive?.level, isSwarmAutoSelection(adaptive?.selection)]).toEqual(["high", true]);
+  });
+
+  it("tells a swarm's orchestrator to hand everything to many free workers", () => {
+    const workers = (level: "low" | "medium" | "high", swarm: boolean) =>
+      /at most (\d+) at once/.exec(
+        autoOrchestratorNote(level, { swarm, strong: false, freeWorkers: true }),
+      )?.[1];
+    expect([workers("low", false), workers("medium", false), workers("high", false)]).toEqual([
+      "2",
+      "5",
+      "6",
+    ]);
+    expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
+      "3",
+      "10",
+      "10",
+    ]);
+    const note = autoOrchestratorNote("medium", {
+      swarm: true,
+      strong: false,
+      freeWorkers: true,
+    });
+    expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
+    expect(note).toContain("Run up to 10 workers at once");
+    expect(note).toContain("Give every worker a goal, scope and check");
+    expect(note).toContain("read every worker diff before you accept it");
+    expect(note).not.toContain("over about 15 lines");
+    expect(
+      autoOrchestratorNote("medium", { swarm: false, strong: false, freeWorkers: true }),
+    ).toContain("Free workers first:");
+  });
+
+  it("puts free workers first in the state note only where they are on, and drops a swarm where they are off", () => {
+    const routed = (...on: ReadonlyArray<string>): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("claudeAuto"),
+      model: "claude-fable-5-2",
+      options: [{ id: "auto", value: "high" }, ...on.map((id) => ({ id, value: true }))],
+    });
+    expect(autoStateNote(routed(), true)).toContain(
+      "Auto workers: normal. Swarm and Super are off.",
+    );
+    expect(autoStateNote(routed(), true)).toContain("Free workers first:");
+    expect(autoStateNote(routed(), true)).toContain("Run up to 6 workers at once");
+    // A chat on a hand-picked model spends free workers first at Auto Medium's cap, with the same brief.
+    expect(MANUAL_FREE_WORKERS_NOTE).toContain("Run up to 5 workers at once");
+    expect(MANUAL_FREE_WORKERS_NOTE).toContain("Give every worker a goal, scope and check");
+    expect(autoStateNote(routed("autoSwarm"), true)).toContain(
+      "Give every worker a goal, scope and check",
+    );
+    expect(autoStateNote(routed(), false)).toContain(
+      "Free workers are switched off in this project",
+    );
+    expect(autoStateNote(routed(), false)).not.toContain("Free workers first:");
+    expect(autoStateNote(routed("autoSwarm"), true)).toContain("Auto workers: swarm.");
+    expect(autoStateNote(routed("autoSwarm"), true)).not.toContain("Free workers first:");
+    expect(autoStateNote(routed("autoSwarm"), false)).not.toContain("Auto workers: swarm.");
+    expect(autoStateNote(routed("autoSwarm"), false)).toContain(
+      "so the Swarm switch does nothing here",
+    );
+    expect(autoStateNote(routed(), false)).not.toContain("Swarm switch does nothing");
+    expect(autoStateNote(routed("autoSwarm"), false)).toContain(
+      "Free workers are switched off in this project",
+    );
+    expect(autoStateNote(routed("autoSuper"), true)).toContain("Auto workers: super.");
+    expect(autoStateNote(routed("autoSuper"), true)).toContain("Free workers first:");
+  });
+
+  it("puts free workers first in the orchestrator note only where they are on, and caps it by a swarm only where they are on", () => {
+    const note = (swarm: boolean, freeWorkers: boolean) =>
+      autoOrchestratorNote("medium", { swarm, strong: false, freeWorkers });
+    expect(note(false, true)).toContain("Free workers first:");
+    expect(note(false, true)).toContain("Run up to 5 workers at once");
+    expect(note(false, true)).toContain("at most 5 at once");
+    expect(note(false, true)).toContain("Give every worker a goal, scope and check");
+    expect(note(false, false)).toContain("Free workers are switched off in this project");
+    expect(note(false, false)).not.toContain("target.driverKind to opencode");
+    expect(note(true, false)).not.toContain("Auto workers: swarm.");
+    expect(note(true, false)).toContain("so the Swarm switch does nothing here");
+    expect(note(false, false)).not.toContain("Swarm switch does nothing");
+    expect(note(true, false)).toContain("at most 5 at once");
+    expect(note(true, true)).toContain("Auto workers: swarm.");
+    expect(note(true, true)).toContain("at most 10 at once");
+    expect(note(true, true)).toContain("Give every worker a goal, scope and check");
+  });
+
+  it("tells every Auto orchestrator, on every turn, how to reply to the user", () => {
+    // A 585-word report buried its two asks (2026-12-05): asks go to a card, the text stays short.
+    expect(AUTO_REPLY_NOTE).toContain("question tool");
+    expect(AUTO_REPLY_NOTE).toContain("at most 5 short lines");
+    for (const level of ["low", "medium", "high"] as const) {
+      expect(autoStateNote(route(level, "fix it"), true)).toContain(AUTO_REPLY_NOTE);
+      for (const swarm of [false, true]) {
+        expect(
+          autoOrchestratorNote(level, {
+            swarm,
+            strong: level === "high",
+            freeWorkers: true,
+          }),
+        ).toContain(AUTO_REPLY_NOTE);
+      }
+    }
+  });
+
+  it("gives a pick of an Auto row the switches its thread runs with", () => {
+    const thread = (level: string, ...on: ReadonlyArray<string>): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.2-sol",
+      options: [{ id: "auto", value: level }, ...on.map((id) => ({ id, value: true }))],
+    });
+    const off = [
+      { id: "autoSwarm", value: false },
+      { id: "autoSuper", value: false },
+    ];
+    // The High row remembered both switches off and ended a Medium thread's swarm (2026-12-04).
+    expect(autoPickOptions("auto-high", thread("medium", "autoSwarm"), off)).toEqual([
+      { id: "autoSuper", value: false },
+      { id: "autoSwarm", value: true },
+    ]);
+    // Super exists only at High, so a thread below it says nothing about it: the row's memory stays.
+    expect(
+      autoPickOptions("auto-high", thread("medium"), [{ id: "autoSuper", value: true }]),
+    ).toEqual([
+      { id: "autoSuper", value: true },
+      { id: "autoSwarm", value: false },
+    ]);
+    expect(autoPickOptions("auto-high", thread("high", "autoSwarm", "autoSuper"), off)).toEqual([
+      { id: "autoSwarm", value: true },
+      { id: "autoSuper", value: true },
+    ]);
+    expect(autoPickOptions("auto-medium", thread("high", "autoSwarm", "autoSuper"), off)).toEqual([
+      { id: "autoSwarm", value: true },
+    ]);
+    // Any other pick, and a thread not on Auto, keep what the row remembered.
+    expect(autoPickOptions("claude-opus-5-5", thread("high", "autoSwarm"), off)).toBe(off);
+    const plain = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" };
+    expect(autoPickOptions("auto-high", plain, off)).toBe(off);
+    expect(autoPickOptions("auto-high", plain, undefined)).toBeUndefined();
+  });
+
+  it("keeps Codex, every Claude login and every Opus or Fable for orchestration", () => {
+    expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-luna")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget(undefined, "claude-fable-5-2")).toBe(true);
+    // Claude workers ran on Claude W without Super (2026-12-04): Super is the only way in.
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-haiku-5-5")).toBe(true);
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: false, freeWorkers: true }),
+    ).not.toMatch(/sonnet|haiku/i);
+    expect(
+      autoOrchestratorNote("high", { swarm: false, strong: true, freeWorkers: true }),
+    ).toContain("claude-sonnet-5-5");
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/hy4-flash-free")).toBe(false);
   });
 });

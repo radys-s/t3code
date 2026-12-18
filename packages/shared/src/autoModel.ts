@@ -17,18 +17,27 @@ import { exhaustedUsageWindow, usageWindowLimitsModel } from "./usageLimits.ts";
 const AUTO_MODEL_SLUG = "auto";
 /** Stamped on the model Auto picks, holding the level, so the thread stays on Auto. */
 const AUTO_OPTION_ID = "auto";
+const ADAPTIVE_MODEL_SLUG = "auto-adaptive";
+const ADAPTIVE_OPTION_ID = "autoAdaptive";
+/** Swarm, stamped next to the level: the work goes to many free workers at once. */
+const AUTO_SWARM_OPTION_ID = "autoSwarm";
+/** Super, stamped at High only: workers may be strong models, not only free and light ones. */
+const AUTO_SUPER_OPTION_ID = "autoSuper";
 const AUTO_LEVELS = ["low", "medium", "high"] as const;
 type AutoLevel = (typeof AUTO_LEVELS)[number];
 const DEFAULT_LEVEL: AutoLevel = "medium";
 /** At this peak usage an account counts as nearly out: a sticky model gives way and routing
  * moves to an account with room. */
 const STICKY_MAX_USED_PERCENT = 90;
+const CLAUDE_WORKER_MAX_SESSION_PERCENT = 50;
 
 interface AutoCandidate {
   readonly driver: string;
   readonly model: string;
   /** The candidate's own reasoning effort for this level. */
   readonly effort: string;
+  /** Runs only on accounts whose plan gives the model its own weekly allowance (see `fable`). */
+  readonly ownAllowance?: true;
 }
 
 const claude = (model: string, effort: string): AutoCandidate => ({
@@ -36,91 +45,100 @@ const claude = (model: string, effort: string): AutoCandidate => ({
   model,
   effort,
 });
+/** Fable counts against the plan only on Max and Team premium seats (its own weekly allowance);
+ * Pro bills it as usage credits, so Auto never routes it there. */
+const FABLE_MODEL = "claude-fable-5-2";
+const fable = (effort: string): AutoCandidate => ({
+  ...claude(FABLE_MODEL, effort),
+  ownAllowance: true,
+});
 const codex = (model: string, effort: string): AutoCandidate => ({
   driver: "codex",
   model,
   effort,
 });
-const grok = (effort: string): AutoCandidate => ({ driver: "grok", model: "grok-4.7", effort });
+/**
+ * The top Codex slot: the newest `gpt-<version>-astra` the Codex catalog lists, never older than
+ * this floor, so a new Astra takes over the day the subscription offers it.
+ */
+const ASTRA_FLOOR = "gpt-6.2-astra";
+
+function astraVersion(model: string): ReadonlyArray<number> | undefined {
+  const match = /^gpt-(\d+(?:\.\d+)*)-astra$/.exec(model);
+  return match?.[1]?.split(".").map(Number);
+}
+
+function compareVersions(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** True for the floor Astra and every newer one. */
+function isCurrentAstra(model: string): boolean {
+  const version = astraVersion(model);
+  return version !== undefined && compareVersions(version, astraVersion(ASTRA_FLOOR)!) >= 0;
+}
+
+function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
+  let best = ASTRA_FLOOR;
+  for (const provider of providers) {
+    if (provider.driver !== "codex") continue;
+    for (const { slug } of provider.models) {
+      if (isCurrentAstra(slug) && compareVersions(astraVersion(slug)!, astraVersion(best)!) > 0) {
+        best = slug;
+      }
+    }
+  }
+  return best;
+}
+
 /** Claude models on the Antigravity (Google) subscription: a third Claude pool. */
 const antigravity = (model: string, effort: string): AutoCandidate => ({
   driver: "antigravity",
   model,
   effort,
 });
-const opencode = (model: string, effort: string): AutoCandidate => ({
-  driver: "opencode",
-  model,
-  effort,
-});
 
 /**
- * Tiers of similar strength per level: Auto takes the first tier with a usable model, and in it
- * the subscription furthest under budget, so quota that would expire unused goes first. High:
- * Opus 5.5 max first. Medium: Opus 5.5, Sol and Hydrogen share a tier. Low: Sonnet or Luna first.
+ * Orchestrators only: free or weak models (OpenCode, Grok free, Haiku, Flash, GPT-OSS) serve as
+ * delegate_task workers, never as a thread's model. Inside a level, the first tier with a usable
+ * model wins, and in it the subscription furthest under budget.
  */
 const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCandidate>>>> = {
   high: [
+    // Its own tier, so a thread on Opus returns to Fable once an account has Fable room.
+    [fable("high")],
     [claude("claude-opus-5-5", "max")],
     [
-      codex("gpt-6.2-astra", "high"),
+      codex(ASTRA_FLOOR, "high"),
       codex("gpt-6-astra", "high"),
       antigravity("gemini-4-hydrogen", "xhigh"),
     ],
-    [
-      codex("gpt-6.2-sol", "high"),
-      antigravity("claude-opus-4-6-thinking", "high"),
-      claude("claude-sonnet-5-5", "high"),
-    ],
-    [antigravity("gemini-3.8-flash", "high"), opencode("opencode/beam-free", "high")],
-    [
-      antigravity("gpt-oss-120b-medium", ""),
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-      grok("high"),
-    ],
+    [antigravity("claude-opus-4-6-thinking", "high"), claude("claude-sonnet-5-5", "high")],
+    [codex("gpt-6-luna", "high")],
   ],
   medium: [
     [
       claude("claude-opus-5-5", "medium"),
-      codex("gpt-6.2-sol", "medium"),
+      codex(ASTRA_FLOOR, "medium"),
       antigravity("gemini-4-hydrogen", "high"),
     ],
     [
-      // Fable shares the Claude account with Opus; it covers an Opus-only weekly window.
-      claude("claude-fable-5-2", "medium"),
+      fable("medium"),
       claude("claude-sonnet-5-5", "medium"),
-      codex("gpt-6.1-sol", "medium"),
+      codex("gpt-6-astra", "medium"),
       antigravity("claude-opus-4-6-thinking", "medium"),
       antigravity("claude-sonnet-4-6", "medium"),
     ],
     [codex("gpt-6-luna", "medium")],
-    [
-      antigravity("gemini-3.8-flash", "high"),
-      antigravity("gpt-oss-120b-medium", ""),
-      opencode("opencode/beam-free", "medium"),
-    ],
-    [
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-      grok("medium"),
-    ],
   ],
   low: [
     [claude("claude-sonnet-5-5", "low"), codex("gpt-6-luna", "low")],
     [codex("gpt-6.1-terra", "low")],
-    [
-      opencode("opencode/beam-free", "low"),
-      opencode("opencode/big-pickle", ""),
-      opencode("opencode/mimo-v2.6-flash-free", ""),
-    ],
-    [
-      antigravity("gemini-4-hydrogen", "low"),
-      antigravity("gemini-3.8-flash", "low"),
-      antigravity("gpt-oss-120b-medium", ""),
-      antigravity("claude-sonnet-4-6", "low"),
-    ],
-    [claude("claude-haiku-5-5", "low"), grok("low")],
+    [antigravity("gemini-4-hydrogen", "low"), antigravity("claude-sonnet-4-6", "low")],
   ],
 };
 
@@ -129,13 +147,54 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
  * Flash) and third-party (Claude 4.6, GPT-OSS). Other providers meter the whole account: "*".
  */
 export function autoQuotaPool(driver: string, model: string): string {
-  // Claude Agent also lists claude-*-4-6, and its limits cover the whole account.
+  // Claude has one-model weekly windows (`seven_day_<model>`); a "*" bench still covers the account.
+  if (driver === "claudeAgent") return model;
+  if (driver === "opencode") {
+    if (isOpenRouterFreeModel(model)) return "openrouter";
+    return isOpencodeFreeModel(model) || model === SCHOOL_WORKER_MODEL ? model : "*";
+  }
   if (driver !== "antigravity") return "*";
   // Measured 2026-11-28: Hydrogen and Flash fail together with "Individual quota reached";
   // GPT-OSS and the Claude 4.6 models together with "Third-party quota reached".
   if (/^gemini-/.test(model)) return "gemini";
   if (/^claude-.*-4-6/.test(model) || /^gpt-oss/.test(model)) return "third-party";
   return "*";
+}
+
+/**
+ * What a usage-limit failure benches: on Claude only the failed model when the exhausted window
+ * is that model's weekly allowance (Opus out leaves Fable and Sonnet usable), or when the limit
+ * resets after every window the account reports, a separate meter such as Pro's paid Fable
+ * credits. Otherwise the account.
+ */
+export function autoBenchPool(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  limitResetsAt?: number,
+  error = "",
+): string {
+  if (provider.driver !== "claudeAgent") return autoWorkerBenchPool(provider.driver, model, error);
+  if (exhaustedUsageWindow(provider, now, model)?.id.startsWith("seven_day_")) return model;
+  const windowResets = (provider.usageLimits?.windows ?? [])
+    .map((window) => Date.parse(window.resetsAt ?? ""))
+    .filter(Number.isFinite);
+  return limitResetsAt !== undefined &&
+    windowResets.length > 0 &&
+    limitResetsAt > Math.max(...windowResets)
+    ? model
+    : "*";
+}
+
+/**
+ * Which pool a failed worker's bench lands on. OpenRouter's free models share one daily allowance,
+ * but each is limited by its own upstream; only the account's limit ("free-models-per-day") takes
+ * them all.
+ */
+export function autoWorkerBenchPool(driver: string, model: string, error: string): string {
+  return isOpenRouterFreeModel(model) && !/free-models-per-/.test(error)
+    ? model
+    : autoQuotaPool(driver, model);
 }
 
 /** Windows the server derives from Auto's own state for display; routing skips them. */
@@ -162,7 +221,76 @@ function withoutAutoWindows(provider: ServerProvider): ServerProvider {
 export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
   gemini: 10,
   "third-party": 6,
+  // A funded OpenRouter account gets 1000 free requests a day. A turn makes at least one, so Auto
+  // never stops first: the account's own daily-limit error benches the pool until its reset.
+  openrouter: 1000,
 };
+
+/**
+ * OpenCode's free models publish no limits; this soft daily budget per model spreads worker
+ * jobs across them, and a real limit error benches the model until it resets.
+ */
+const OPENCODE_FREE_DAILY_TURNS = 100;
+
+/** OpenRouter's router: it serves a request from one of its free models. */
+const OPENROUTER_FREE_ROUTER = "openrouter/openrouter/free";
+
+function isOpenRouterFreeModel(model: string): boolean {
+  return /^openrouter\/.*:free$/.test(model) || model === OPENROUTER_FREE_ROUTER;
+}
+
+/**
+ * The free models a normal Auto thread's workers use: none trains on what it is sent. Zen states
+ * each free model's data policy. T3 starts OpenCode with OpenRouter's data collection denied, and
+ * these are OpenRouter's free models that still serve under it (checked 2026-12-07).
+ */
+export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
+  "opencode/deepseek-v4.1-flash-free",
+  "opencode/hy4-flash-free",
+  "opencode/mimo-v2.6-flash-free",
+  "opencode/subq-savant-1.4-free",
+  "opencode/tinsel-alpha-free",
+  OPENROUTER_FREE_ROUTER,
+  "openrouter/recursive/flint-v1.1:free",
+  "openrouter/scaledown/toolcall:free",
+]);
+
+/**
+ * Tomáš's school GPU server (LiteLLM over an SSH tunnel, declared in the opencode instance's
+ * OPENCODE_CONFIG_CONTENT). Nothing leaves school hardware and it is fast, so Auto takes it
+ * first. Its LiteLLM key allows 4 parallel requests; a 429 benches only this model.
+ */
+export const SCHOOL_WORKER_MODEL = "school/Qwen3.8-27B";
+
+function isOpencodeFreeModel(model: string): boolean {
+  // OpenCode Zen also sells paid models under `opencode/`; free ones end in -free, plus Big Pickle.
+  return (
+    /^opencode\/.*-free$/.test(model) ||
+    model === "opencode/big-pickle" ||
+    isOpenRouterFreeModel(model)
+  );
+}
+
+// Hosted OpenCode providers that bill per token. Self-hosted providers (school/, folder-config ones) cost nothing.
+const BILLED_OPENCODE_PROVIDERS = new Set([
+  "openrouter",
+  "opencode",
+  "anthropic",
+  "openai",
+  "google",
+  "xai",
+  "deepseek",
+  "mistral",
+  "groq",
+  "together",
+  "fireworks",
+]);
+
+/** Whether this OpenCode model bills tokens: agents never start one. */
+export function isPaidOpencodeModel(model: string): boolean {
+  const provider = model.split("/", 1)[0] ?? "";
+  return BILLED_OPENCODE_PROVIDERS.has(provider) && !isOpencodeFreeModel(model);
+}
 
 /** The option IDs each driver uses for reasoning effort (first matching descriptor wins). */
 const EFFORT_OPTION_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
@@ -179,24 +307,220 @@ const EFFORT_OPTION_IDS: Readonly<Record<string, ReadonlyArray<string>>> = {
  */
 export function isAutoModelSlug(slug: string | null | undefined): boolean {
   return (
-    slug === AUTO_MODEL_SLUG || AUTO_LEVELS.some((level) => slug === `${AUTO_MODEL_SLUG}-${level}`)
+    slug === AUTO_MODEL_SLUG ||
+    slug === ADAPTIVE_MODEL_SLUG ||
+    AUTO_LEVELS.some((level) => slug === `${AUTO_MODEL_SLUG}-${level}`)
   );
 }
 
-/** One picker row per level; every Claude provider lists them, so Auto needs no settings. */
-export const AUTO_LEVEL_MODELS: ReadonlyArray<{ readonly slug: string; readonly name: string }> =
-  AUTO_LEVELS.map((level) => ({
+/** The switches an Auto row offers in pickers: Swarm on every row, Super on Auto High only. */
+export function autoModelOptionDescriptors(slug: string) {
+  const level = AUTO_LEVELS.find((entry) => slug === `${AUTO_MODEL_SLUG}-${entry}`);
+  return [
+    {
+      id: AUTO_SWARM_OPTION_ID,
+      label: "Swarm",
+      description: `${level ? `Up to ${autoWorkerLimit(level, true)}` : "Many"} free workers at once. The lead still plans and reviews.`,
+      type: "boolean" as const,
+    },
+    ...(slug === `${AUTO_MODEL_SLUG}-high`
+      ? [
+          {
+            id: AUTO_SUPER_OPTION_ID,
+            label: "Super",
+            description: "Workers may be strong models (Sonnet, Opus, GPT). Uses more quota.",
+            type: "boolean" as const,
+          },
+        ]
+      : []),
+  ];
+}
+
+/** The Auto rows appended to provider catalogs. */
+export const AUTO_LEVEL_MODELS = [
+  ...AUTO_LEVELS.map((level) => ({
     slug: `${AUTO_MODEL_SLUG}-${level}`,
     name: `Auto ${level[0]!.toUpperCase()}${level.slice(1)}`,
-  }));
+  })),
+  { slug: ADAPTIVE_MODEL_SLUG, name: "Auto Adaptive" },
+];
+
+export function isAdaptiveAutoSelection(selection: ModelSelection): boolean {
+  return (
+    selection.model === ADAPTIVE_MODEL_SLUG ||
+    (stampedLevel(selection) !== undefined &&
+      selection.options?.some(({ id, value }) => id === ADAPTIVE_OPTION_ID && value === true) ===
+        true)
+  );
+}
 
 function stampedLevel(selection: ModelSelection | null | undefined): AutoLevel | undefined {
   const value = selection?.options?.find((option) => option.id === AUTO_OPTION_ID)?.value;
   return AUTO_LEVELS.find((level) => level === value);
 }
 
+/** Whether a selection asks for the swarm: true or false when it says so, else undefined. */
+function swarmOption(selection: ModelSelection | null | undefined): boolean | undefined {
+  const value = selection?.options?.find((option) => option.id === AUTO_SWARM_OPTION_ID)?.value;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** The switches an Auto row's options turn on, as words for the picker's label. */
+export function autoSwitchNames(options: ModelSelection["options"]): ReadonlyArray<string> {
+  const on = (optionId: string) =>
+    options?.some(({ id, value }) => id === optionId && value === true) === true;
+  return [
+    ...(on(AUTO_SWARM_OPTION_ID) ? ["Swarm"] : []),
+    ...(on(AUTO_SUPER_OPTION_ID) ? ["Super"] : []),
+  ];
+}
+
+function superOption(selection: ModelSelection | null | undefined): boolean | undefined {
+  const value = selection?.options?.find((option) => option.id === AUTO_SUPER_OPTION_ID)?.value;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/**
+ * Whether a thread already runs with every switch an Auto pick names. A switch the pick leaves
+ * out keeps the thread's value, and off is the same as unset.
+ */
+export function autoSwitchesApplied(pick: ModelSelection, thread: ModelSelection): boolean {
+  return [swarmOption, superOption].every((read) => {
+    const wanted = read(pick);
+    return wanted === undefined || wanted === (read(thread) === true);
+  });
+}
+
+/** Whether a routed Auto thread may use strong workers. Only Auto High can. */
+export function isSuperAutoSelection(selection: ModelSelection | null | undefined): boolean {
+  return stampedLevel(selection) === "high" && superOption(selection) === true;
+}
+
+/** Whether a routed Auto thread runs as a swarm. */
+export function isSwarmAutoSelection(selection: ModelSelection | null | undefined): boolean {
+  return stampedLevel(selection) !== undefined && swarmOption(selection) === true;
+}
+
+/** Workers an Auto orchestrator may run at once; a swarm runs many more. */
+function autoWorkerLimit(level: AutoLevel, swarm = false): number {
+  return (swarm ? { low: 3, medium: 10, high: 10 } : { low: 2, medium: 5, high: 6 })[level];
+}
+
+const AUTO_LEAD_KEEPS =
+  "Keep planning, decisions and the final checks yourself, read every worker diff before you accept it, and do a piece yourself only when briefing it would take longer than doing it.";
+
+const FREE_WORKER_BRIEF =
+  "Delegate independent work whenever it is ready without asking. Give every worker a goal, scope and check. Fill available slots and refill them as jobs finish. Never duplicate work.";
+
+/** What a swarm changes for the orchestrator, for both Auto turn notes. */
+function autoSwarmNote(level: AutoLevel): string {
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
+}
+
+/** The default where a project leaves free workers on: their daily allowance is spent first. */
+function autoFreeFirstNote(level: AutoLevel): string {
+  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
+}
+
+/** A chat on a model picked by hand spends free workers first too, at Auto Medium's cap. */
+export const MANUAL_FREE_WORKERS_NOTE = autoFreeFirstNote("medium");
+
+/** A Swarm switch left on has no free workers to run here, so the note says why it is ignored. */
+function autoFreeWorkersOffNote(swarmSwitch: boolean): string {
+  return `Free workers are switched off in this project${swarmSwitch ? ", so the Swarm switch does nothing here" : ""}: never target opencode here.`;
+}
+
+/** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
+export const AUTO_SUPER_WORKER_LIMIT = 2;
+
+const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-5, codex gpt-6.2-astra (or a newer gpt-<version>-astra in its catalog) or gpt-6-luna, or claudeAgent claude-opus-5-5. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
+
+/** How every Auto orchestrator replies; it rides each task turn, next to the user's message. */
+export const AUTO_REPLY_NOTE =
+  "Reply format: anything you need from the user (a decision, a yes, an action only they can do) goes through your question tool as a card, never only in text; with no question tool, make it the first line, starting **You:**. The final text is at most 5 short lines: the result in one sentence, then up to 3 bullets. No section headings, logs, file lists or commit hashes unless the user asks for details.";
+
+/**
+ * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system
+ * prompt at session start and at each compaction, so what can change mid-thread rides on the turn.
+ */
+export function autoStateNote(
+  selection: ModelSelection | null | undefined,
+  /** Whether the thread's project leaves a free worker instance on. */
+  freeWorkers: boolean,
+): string | undefined {
+  const level = stampedLevel(selection);
+  if (level === undefined) return undefined;
+  const swarm = freeWorkers && isSwarmAutoSelection(selection);
+  const switches = [
+    ...(swarm ? [autoSwarmNote(level)] : []),
+    ...(isSuperAutoSelection(selection) ? [AUTO_SUPER_NOTE] : []),
+  ];
+  return [
+    `Auto level: ${level}.`,
+    ...(switches.length > 0 ? switches : ["Auto workers: normal. Swarm and Super are off."]),
+    ...(swarm
+      ? []
+      : [
+          freeWorkers
+            ? autoFreeFirstNote(level)
+            : autoFreeWorkersOffNote(isSwarmAutoSelection(selection)),
+        ]),
+    "These Auto lines replace any earlier ones, including those in your system prompt.",
+    AUTO_REPLY_NOTE,
+  ].join("\n\n");
+}
+
+/**
+ * The options a pick of an Auto row starts with in a thread already on Auto. Swarm and Super
+ * belong to the thread, so a row's remembered "off" must not end what the thread runs with.
+ * Super exists only at High: below it the thread says nothing, and the row's memory stays.
+ */
+export function autoPickOptions(
+  pickModel: string,
+  thread: ModelSelection | null | undefined,
+  remembered: ModelSelection["options"],
+): ModelSelection["options"] {
+  const level = stampedLevel(thread);
+  if (!isAutoModelSlug(pickModel) || level === undefined) return remembered;
+  const takesSuper = level === "high" && pickModel === `${AUTO_MODEL_SLUG}-high`;
+  const keepsRemembered = pickModel === `${AUTO_MODEL_SLUG}-high` && !takesSuper;
+  return [
+    ...(remembered ?? []).filter((option) => keepsRemembered && option.id === AUTO_SUPER_OPTION_ID),
+    { id: AUTO_SWARM_OPTION_ID, value: swarmOption(thread) === true },
+    ...(takesSuper ? [{ id: AUTO_SUPER_OPTION_ID, value: superOption(thread) === true }] : []),
+  ];
+}
+
 export function isAutoModelSelection(selection: ModelSelection | null | undefined): boolean {
   return isAutoModelSlug(selection?.model) || stampedLevel(selection) !== undefined;
+}
+
+/**
+ * Per-turn orchestrator brief for an Auto thread on a provider that cannot load the Auto prompt
+ * file at launch (every driver except Claude). Kept short: it rides on every task turn.
+ */
+export function autoOrchestratorNote(
+  level: AutoLevel,
+  input: { readonly swarm: boolean; readonly strong: boolean; readonly freeWorkers: boolean },
+): string {
+  const swarm = input.freeWorkers && input.swarm;
+  const workers = autoWorkerLimit(level, swarm);
+  return [
+    `Auto level: ${level}. You are the orchestrator of this Auto thread.`,
+    "Keep the thinking: understand the goal, pick skills, plan, decide, review the diffs, run the final checks, commit and report.",
+    "Own design, planning, decisions, and final verification. Use delegate_task for scoped tests, sweeps, repeated edits, and independent verification.",
+    swarm
+      ? autoSwarmNote(level)
+      : input.freeWorkers
+        ? autoFreeFirstNote(level)
+        : autoFreeWorkersOffNote(input.swarm),
+    `Run independent pieces in parallel, at most ${workers} at once. ${input.freeWorkers ? "Use target.driverKind opencode for free workers unless the user explicitly requests another provider" : "Set target.driverKind to antigravity for Hydrogen"}; Auto picks an eligible model and account. Never use native subagent tools for worker jobs.`,
+    input.strong && level === "high"
+      ? AUTO_SUPER_NOTE
+      : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
+    "If an `auto` skill is installed, follow it; without one, keep private code off free models.",
+    AUTO_REPLY_NOTE,
+  ].join(" ");
 }
 
 /** The Auto level a routed thread runs at, or undefined for a thread not on Auto. */
@@ -209,8 +533,24 @@ export function autoLevelSelection<T extends ModelSelection | null | undefined>(
   selection: T,
 ): T | ModelSelection {
   const level = stampedLevel(selection);
+  const swarm = swarmOption(selection);
+  const strong = superOption(selection);
   return selection && level
-    ? { instanceId: selection.instanceId, model: `${AUTO_MODEL_SLUG}-${level}` }
+    ? {
+        instanceId: selection.instanceId,
+        model: isAdaptiveAutoSelection(selection)
+          ? ADAPTIVE_MODEL_SLUG
+          : `${AUTO_MODEL_SLUG}-${level}`,
+        // The switches ride along so the picker shows what the thread runs at.
+        ...(swarm === undefined && strong === undefined
+          ? {}
+          : {
+              options: [
+                ...(swarm === undefined ? [] : [{ id: AUTO_SWARM_OPTION_ID, value: swarm }]),
+                ...(strong === undefined ? [] : [{ id: AUTO_SUPER_OPTION_ID, value: strong }]),
+              ],
+            }),
+      }
     : selection;
 }
 
@@ -221,6 +561,91 @@ function autoLevelOf(selection: ModelSelection): AutoLevel {
   if (fixed) return fixed;
   const value = selection.options?.find((option) => option.id === "effort")?.value;
   return AUTO_LEVELS.find((level) => level === value) ?? DEFAULT_LEVEL;
+}
+
+interface AutoTask {
+  readonly text: string;
+  readonly hasAttachments?: boolean;
+}
+
+const APPROVAL_WORD =
+  "(?:yes|yep|sure|ok(?:ay)?|go(?: ahead)?|do it|ship it|continue|proceed|keep going|ano|jo|jasně|dobře|souhlas|pokračuj|udělej to|dělej|makej)";
+const APPROVAL = new RegExp(`^${APPROVAL_WORD}(?:[\\s,.!]+${APPROVAL_WORD})*[\\s,.!]*$`, "iu");
+
+// A level or switch is a command only where a line starts or ends with it ("auto swarm: fix
+// the tests", "fix the tests, auto high"). Mid-sentence it is a mention and changes nothing.
+const autoCommand = (words: string) =>
+  new RegExp(
+    `(?:^|\\n)[ \\t]*auto[ -]${words}(?![\\p{L}-])|(?<![\\p{L}-])auto[ -]${words}[ \\t.!]*(?:\\r?\\n|$)`,
+    "iu",
+  );
+const LEVEL_WORD = "(?:low|medium|high|max)";
+const SWITCH_WORD = "(?:swarm|super|normal)";
+const EXPLICIT_LEVEL = autoCommand(`(?:${SWITCH_WORD}[ -])?(${LEVEL_WORD})(?:[ -]${SWITCH_WORD})?`);
+/** "auto swarm" and "auto super" (also next to a level) turn that switch on; "auto normal" turns both off. */
+const EXPLICIT_SWITCH = autoCommand(`(?:${LEVEL_WORD}[ -])?(${SWITCH_WORD})(?:[ -]${LEVEL_WORD})?`);
+const namedIn = (pattern: RegExp, text: string) =>
+  pattern
+    .exec(text)
+    ?.slice(1)
+    .find((value) => value !== undefined)
+    ?.toLowerCase();
+
+/** A switch named in the message wins, then one set on the selection, then the thread's current one. */
+function autoSwarm(
+  task: AutoTask | undefined,
+  selection: ModelSelection,
+  current: ModelSelection | null | undefined,
+): boolean {
+  const named = task && namedIn(EXPLICIT_SWITCH, task.text);
+  if (named === "swarm") return true;
+  if (named === "normal") return false;
+  return swarmOption(selection) ?? swarmOption(current) ?? false;
+}
+
+/** Super follows the same order as the swarm, and exists only at High. */
+function autoSuper(
+  level: AutoLevel,
+  task: AutoTask | undefined,
+  selection: ModelSelection,
+  current: ModelSelection | null | undefined,
+): boolean {
+  if (level !== "high") return false;
+  const named = task && namedIn(EXPLICIT_SWITCH, task.text);
+  if (named === "super") return true;
+  if (named === "normal") return false;
+  return superOption(selection) ?? superOption(current) ?? false;
+}
+
+function adaptiveLevel(task: AutoTask, previous: AutoLevel | undefined): AutoLevel {
+  const text = task.text.trim();
+  // A named level ("auto high", "auto max" = high) beats the estimate, from the user or the agent.
+  const named = namedIn(EXPLICIT_LEVEL, text);
+  if (named) return AUTO_LEVELS.find((level) => level === named) ?? "high";
+  // A short approval ("ano, pokračuj", "yes, go ahead") carries on at the level that planned it.
+  if (!task.hasAttachments && text.length <= 40 && !text.includes("?") && APPROVAL.test(text)) {
+    return previous ?? DEFAULT_LEVEL;
+  }
+  if (
+    /\b(?:architect(?:ure)?|redesign|migrat(?:e|ion)|race[- ]condition|deadlock|data loss|auth(?:entication|orization)?|security|permissions?|production|rollback|breaking change|cross[- ](?:service|platform)|orchestrat\w*|root cause)\b|architektur|migrac|oprávněn|bezpečnost|produkc|produkční|autentiz|autoriz|souběh|ztrát\p{L}* (?:\p{L}+ )?dat/iu.test(
+      text,
+    )
+  ) {
+    return "high";
+  }
+  if (
+    !task.hasAttachments &&
+    text.length <= 160 &&
+    !/[\n;]|\b(?:and|then|also|why|best|design|bug|error|fail\w*|crash\w*)\b|(?<![\p{L}])(?:pak|také|proč)(?![\p{L}])|chyb|pád|padá|padl|nefunguj|navrh|nejlep|špatně/iu.test(
+      text,
+    ) &&
+    /^(?:what (?:is|does) |where (?:is|are) |define |translate |fix (?:a |the )?typo\b|list (?:the )?files\b|co (?:je|znamená) |kde (?:je|jsou) |přelož )/iu.test(
+      text,
+    )
+  ) {
+    return "low";
+  }
+  return DEFAULT_LEVEL;
 }
 
 /** Accounts whose 5-hour use differs by less than this many points count as equally far along. */
@@ -274,6 +699,12 @@ function weeklyPace(provider: ServerProvider, model: string, now: number): numbe
   return paces.length > 0 ? Math.min(...paces) : undefined;
 }
 
+/** Weekly pace in base-plan units: 1% of a Max 5x plan holds five times 1% of a Pro plan. */
+function absoluteWeeklyPace(provider: ServerProvider, model: string, now: number) {
+  const pace = weeklyPace(provider, model, now);
+  return pace === undefined ? undefined : pace * (provider.usageLimits?.planScale ?? 1);
+}
+
 /** When the soonest weekly window resets; unused weekly quota is lost then. */
 function weeklyResetAt(provider: ServerProvider, model: string, now: number): number {
   return Math.min(...weeklyWindows(provider, model, now).map((w) => w.resetsAt));
@@ -299,7 +730,8 @@ function roomRank(provider: ServerProvider, model: string, now: number): number 
 
 /**
  * Auto-aware first, then room under 90% everywhere; unknown usage ranks after known accounts with room.
- * Higher weekly pace first, then further-along session (no session window goes last), then sooner weekly reset.
+ * Higher weekly pace in base-plan units first, then further-along session (no session window goes
+ * last), then sooner weekly reset.
  * Past 90% everywhere, the most left.
  */
 function compareInstances(a: ServerProvider, b: ServerProvider, model: string, now: number) {
@@ -310,7 +742,7 @@ function compareInstances(a: ServerProvider, b: ServerProvider, model: string, n
   if (roomRank(a, model, now) === 2) {
     return (peakUsedPercent(a, model, now) ?? 0) - (peakUsedPercent(b, model, now) ?? 0);
   }
-  const pace = comparePace(weeklyPace(a, model, now), weeklyPace(b, model, now));
+  const pace = comparePace(absoluteWeeklyPace(a, model, now), absoluteWeeklyPace(b, model, now));
   if (pace !== 0) return pace;
   const sessionA = sessionUsedPercent(a, model, now);
   const sessionB = sessionUsedPercent(b, model, now);
@@ -338,6 +770,16 @@ function isAutoAware(provider: ServerProvider): boolean {
   return /^auto\b/i.test(provider.displayName ?? "");
 }
 
+/** Whether the plan gives `model` its own weekly allowance: Claude reports it as `seven_day_<model>`. */
+function hasOwnAllowance(provider: ServerProvider, model: string): boolean {
+  return (provider.usageLimits?.windows ?? []).some(
+    (window) =>
+      window.kind === "weekly" &&
+      window.id.startsWith("seven_day_") &&
+      usageWindowLimitsModel(provider, window, model),
+  );
+}
+
 function usable(provider: ServerProvider, model: string, now: number): boolean {
   return (
     provider.enabled &&
@@ -351,7 +793,16 @@ function usable(provider: ServerProvider, model: string, now: number): boolean {
   );
 }
 
-function effortOptions(provider: ServerProvider, candidate: AutoCandidate) {
+const EFFORT_LADDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The next effort up the ladder that the model offers, else `effort` itself. */
+function oneStepUp(effort: string, offered: ReadonlyArray<string>): string {
+  const from = EFFORT_LADDER.indexOf(effort);
+  if (from === -1) return effort;
+  return EFFORT_LADDER.slice(from + 1).find((step) => offered.includes(step)) ?? effort;
+}
+
+function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
   const ids = EFFORT_OPTION_IDS[candidate.driver] ?? [];
   const descriptors =
     provider.models.find((entry) => entry.slug === candidate.model)?.capabilities
@@ -362,7 +813,13 @@ function effortOptions(provider: ServerProvider, candidate: AutoCandidate) {
       descriptor?.type === "select" &&
       descriptor.options.some((choice) => choice.id === candidate.effort)
     ) {
-      return [{ id, value: candidate.effort }];
+      const value = planning
+        ? oneStepUp(
+            candidate.effort,
+            descriptor.options.map((choice) => choice.id),
+          )
+        : candidate.effort;
+      return [{ id, value }];
     }
   }
   return undefined;
@@ -372,11 +829,21 @@ function toSelection(
   provider: ServerProvider,
   candidate: AutoCandidate,
   level: AutoLevel,
+  adaptive: boolean,
+  swarm: boolean,
+  strong: boolean,
+  planning: boolean,
 ): ModelSelection {
   return {
     instanceId: provider.instanceId,
     model: candidate.model,
-    options: [...(effortOptions(provider, candidate) ?? []), { id: AUTO_OPTION_ID, value: level }],
+    options: [
+      ...(effortOptions(provider, candidate, planning) ?? []),
+      { id: AUTO_OPTION_ID, value: level },
+      ...(adaptive ? [{ id: ADAPTIVE_OPTION_ID, value: true }] : []),
+      ...(swarm ? [{ id: AUTO_SWARM_OPTION_ID, value: true }] : []),
+      ...(strong ? [{ id: AUTO_SUPER_OPTION_ID, value: true }] : []),
+    ],
   };
 }
 
@@ -416,7 +883,250 @@ function hoursLeftToday(now: number): number {
 }
 
 function dailyCap(provider: ServerProvider, model: string): number | undefined {
-  return AUTO_DAILY_TURN_CAPS[autoQuotaPool(provider.driver, model)];
+  return autoDailyCap(provider.driver, model);
+}
+
+/** Auto's own daily turn budget for a model, or undefined when its usage report suffices. */
+export function autoDailyCap(driver: string, model: string): number | undefined {
+  const pool = autoQuotaPool(driver, model);
+  if (driver === "opencode" && pool === model) return OPENCODE_FREE_DAILY_TURNS;
+  return AUTO_DAILY_TURN_CAPS[pool];
+}
+
+/** Drivers whose models do Auto's delegated work; Codex only orchestrates. */
+export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set([
+  "opencode",
+  "antigravity",
+  "claudeAgent",
+]);
+
+/** The model Auto uses for private-code workers. */
+const PRIVATE_WORKER_MODEL = "gemini-4-hydrogen";
+
+/** Claude's light models; Opus and Fable stay orchestrators. The first is the default worker. */
+const CLAUDE_WORKER_MODELS: ReadonlyArray<string> = ["claude-sonnet-5-5", "claude-haiku-5-5"];
+
+export function isAutoClaudeWorkerModel(model: string): boolean {
+  return CLAUDE_WORKER_MODELS.includes(model);
+}
+
+/** The strong workers a Super thread may use. Sonnet is one too: Super frees it from spare quota. */
+const SUPER_LUNA_MODEL = "gpt-6-luna";
+const SUPER_OPUS_MODEL = "claude-opus-5-5";
+/** A strong worker runs only on an account with this much of every window still left. */
+const SUPER_MAX_USED_PERCENT = 70;
+
+export function isAutoStrongWorker(driver: string | undefined, model: string): boolean {
+  return (
+    (driver === "codex" && (isCurrentAstra(model) || model === SUPER_LUNA_MODEL)) ||
+    (driver === "claudeAgent" && (model === SUPER_OPUS_MODEL || model === CLAUDE_WORKER_MODELS[0]))
+  );
+}
+
+/**
+ * A delegate target Auto keeps for orchestration: Codex, every Claude login, and Opus or Fable on
+ * any provider. Super opens the strong workers and Claude's light models. Fable stays closed:
+ * workers would drain the allowance the orchestrator runs on.
+ */
+export function isAutoOrchestratorOnlyTarget(
+  driver: string | undefined,
+  model: string,
+  superMode = false,
+): boolean {
+  if (/fable/i.test(model)) return true;
+  if (
+    superMode &&
+    (isAutoStrongWorker(driver, model) ||
+      (driver === "claudeAgent" && isAutoClaudeWorkerModel(model)))
+  ) {
+    return false;
+  }
+  return driver === "codex" || driver === "claudeAgent" || /opus/i.test(model);
+}
+
+/**
+ * Whether an account can take a strong worker without starving the orchestrators: a plain login
+ * (never an "Auto…" instance, whose prompt a worker must not get) with room in every window, and
+ * for Opus also ahead of its weekly pace.
+ */
+export function superWorkerHasRoom(provider: ServerProvider, model: string, now: number): boolean {
+  if (!usable(provider, model, now) || isAutoAware(provider)) return false;
+  const peak = peakUsedPercent(provider, model, now);
+  if (peak !== undefined && peak > SUPER_MAX_USED_PERCENT) return false;
+  if (model !== SUPER_OPUS_MODEL) return true;
+  const pace = weeklyPace(provider, model, now);
+  return pace !== undefined && pace > NEUTRAL_WEEKLY_PACE;
+}
+
+/**
+ * The account a Super thread's strong worker runs on: one with room, an account without a Fable
+ * allowance first (the orchestrator runs on the one that has it), then the least used. Null when
+ * none qualifies, and the job goes to a normal worker.
+ */
+export function pickSuperWorker(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly driver: string;
+  readonly model: string;
+  readonly now: number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+}): AutoWorkerPick | null {
+  if (!isAutoStrongWorker(input.driver, input.model)) return null;
+  const pool = autoQuotaPool(input.driver, input.model);
+  const [best] = input.providers
+    .filter(
+      (provider) =>
+        provider.driver === input.driver &&
+        provider.models.some((model) => model.slug === input.model) &&
+        superWorkerHasRoom(provider, input.model, input.now) &&
+        !input.blocked(provider.instanceId, pool),
+    )
+    .map((provider) => ({
+      provider,
+      held: hasOwnAllowance(provider, FABLE_MODEL) ? 1 : 0,
+      used: peakUsedPercent(provider, input.model, input.now) ?? 0,
+    }))
+    .sort((a, b) => a.held - b.held || a.used - b.used);
+  return best ? { instanceId: best.provider.instanceId, model: input.model } : null;
+}
+
+/** Whether an Auto thread's worker may run `model`: on OpenCode only the free models its mode allows. */
+export function isAutoWorkerModelAllowed(
+  driver: string | undefined,
+  model: string,
+  swarm: boolean,
+): boolean {
+  return (
+    driver !== "opencode" ||
+    NO_TRAINING_FREE_MODELS.has(model) ||
+    model === SCHOOL_WORKER_MODEL ||
+    (swarm && isOpencodeFreeModel(model))
+  );
+}
+
+function isWorkerModel(
+  provider: ServerProvider,
+  slug: string,
+  wantedModel: string | undefined,
+  swarm: boolean,
+): boolean {
+  if (provider.driver === "opencode") {
+    if (slug === SCHOOL_WORKER_MODEL) return true;
+    // An instance that lets OpenRouter keep requests, or does not say, serves only a swarm.
+    if (provider.dataCollection !== "deny") return swarm && isOpencodeFreeModel(slug);
+    // A swarm adds Zen's free models that train on inputs; OpenRouter's have no endpoint here.
+    return (
+      NO_TRAINING_FREE_MODELS.has(slug) ||
+      (swarm && isOpencodeFreeModel(slug) && !isOpenRouterFreeModel(slug))
+    );
+  }
+  if (provider.driver === "claudeAgent") return isAutoClaudeWorkerModel(slug);
+  return slug === (wantedModel ?? PRIVATE_WORKER_MODEL);
+}
+
+/**
+ * The share of its budget a worker pool has left today. A Claude login has room only while it runs
+ * ahead of an even weekly pace, is not an Auto login, and has used under half of the session its
+ * orchestrator shares.
+ */
+function workerRoom(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+  turnsToday: (instanceId: string, pool: string) => number,
+): number {
+  if (provider.driver === "claudeAgent") {
+    const pace = weeklyPace(provider, model, now);
+    const session = sessionUsedPercent(provider, model, now) ?? 0;
+    if (
+      isAutoAware(provider) ||
+      pace === undefined ||
+      roomRank(provider, model, now) !== 0 ||
+      session >= CLAUDE_WORKER_MAX_SESSION_PERCENT
+    ) {
+      return 0;
+    }
+    return pace / NEUTRAL_WEEKLY_PACE - 1;
+  }
+  const cap = autoDailyCap(provider.driver, model) ?? Number.POSITIVE_INFINITY;
+  return (cap - turnsToday(provider.instanceId, autoQuotaPool(provider.driver, model))) / cap;
+}
+
+export interface AutoWorkerPick {
+  readonly instanceId: string;
+  readonly model: string;
+}
+
+/** Prefer the requested worker while its quota and privacy settings allow it. */
+export function pickAutoWorker(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  /** The worker driver to pick from; defaults to the requested instance's, else Antigravity. */
+  readonly driver?: string;
+  readonly requested?: { readonly instanceId?: string; readonly model?: string };
+  /** A swarm thread's workers may also use free models that train on inputs. */
+  readonly swarm?: boolean;
+  readonly now: number;
+  readonly turnsToday: (instanceId: string, pool: string) => number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+  /** A retry never runs the model that just failed. */
+  readonly excludeModel?: string;
+  /** A retry stays on the instance that ran the failed task. */
+  readonly onlyInstanceId?: string;
+}): AutoWorkerPick | null {
+  const requestedProvider = input.providers.find(
+    (provider) => provider.instanceId === (input.onlyInstanceId ?? input.requested?.instanceId),
+  );
+  const driver = input.driver ?? requestedProvider?.driver ?? "antigravity";
+  if (!AUTO_WORKER_DRIVERS.has(driver)) return null;
+  const wantedModel =
+    input.requested?.model ??
+    (driver === "antigravity"
+      ? PRIVATE_WORKER_MODEL
+      : driver === "claudeAgent"
+        ? CLAUDE_WORKER_MODELS[0]
+        : undefined);
+  const candidates = input.providers
+    .filter(
+      (provider) =>
+        provider.driver === driver &&
+        (input.onlyInstanceId === undefined || provider.instanceId === input.onlyInstanceId),
+    )
+    .flatMap((provider) =>
+      provider.models
+        .map((model) => model.slug)
+        .filter(
+          (slug) =>
+            slug !== input.excludeModel &&
+            isWorkerModel(provider, slug, wantedModel, input.swarm === true) &&
+            usable(provider, slug, input.now),
+        )
+        .map((model) => {
+          const pool = autoQuotaPool(driver, model);
+          const left = workerRoom(provider, model, input.now, input.turnsToday);
+          const openRouter = isOpenRouterFreeModel(model);
+          // OpenRouter shares a daily cap but each upstream has its own rate limit.
+          const used = driver === "opencode" ? input.turnsToday(provider.instanceId, model) : 0;
+          return {
+            instanceId: provider.instanceId,
+            model,
+            pool,
+            left,
+            priority: model === SCHOOL_WORKER_MODEL ? 2 : openRouter ? 1 : 0,
+            used,
+          };
+        }),
+    )
+    .filter(
+      (c) =>
+        c.left > 0 && !input.blocked(c.instanceId, c.pool) && !input.blocked(c.instanceId, c.model),
+    )
+    .sort((a, b) => a.used - b.used || b.priority - a.priority || b.left - a.left);
+  const preferred = candidates.find(
+    (c) =>
+      (wantedModel === undefined || c.model === wantedModel) &&
+      (input.requested?.instanceId === undefined || c.instanceId === input.requested.instanceId),
+  );
+  const best = preferred ?? candidates[0];
+  return best ? { instanceId: best.instanceId, model: best.model } : null;
 }
 
 function overDailyCap(provider: ServerProvider, model: string, budget: AutoBudgetInput): boolean {
@@ -520,31 +1230,72 @@ export function resolveAutoModelSelection(
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly now: number;
     readonly current?: ModelSelection | null;
+    readonly task?: AutoTask;
     /**
      * Instances (and models) that just failed with a usage limit or no capacity, which the usage
      * report may not show yet. Auto skips them, the thread's current model included.
      */
     readonly blocked?: (instanceId: string, model: string, pool: string) => boolean;
+    /** A plan-mode turn: the orchestrator writes the plan one effort step above its level. */
+    readonly planning?: boolean;
   } & AutoBudgetInput,
 ): AutoResolution | null {
-  const level = autoLevelOf(input.selection);
-  const tiers = AUTO_TIERS[level];
+  const adaptive = isAdaptiveAutoSelection(input.selection);
+  const planning = input.planning === true;
+  const previous = stampedLevel(input.current) ?? stampedLevel(input.selection);
+  const level = adaptive
+    ? input.task
+      ? adaptiveLevel(input.task, previous)
+      : (previous ?? DEFAULT_LEVEL)
+    : autoLevelOf(input.selection);
+  const swarm = autoSwarm(input.task, input.selection, input.current);
+  const strong = autoSuper(level, input.task, input.selection, input.current);
+  const astra = newestCodexAstra(input.providers);
+  const tiers = AUTO_TIERS[level].map((tier) =>
+    tier.map((candidate) =>
+      candidate.driver === "codex" && candidate.model === ASTRA_FLOOR
+        ? { ...candidate, model: astra }
+        : candidate,
+    ),
+  );
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
-  const open = (provider: ServerProvider, model: string) =>
-    usable(provider, model, input.now) &&
-    !input.blocked?.(provider.instanceId, model, autoQuotaPool(provider.driver, model));
+  const open = (provider: ServerProvider, candidate: AutoCandidate) =>
+    usable(provider, candidate.model, input.now) &&
+    (!candidate.ownAllowance || hasOwnAllowance(provider, candidate.model)) &&
+    !input.blocked?.(
+      provider.instanceId,
+      candidate.model,
+      autoQuotaPool(provider.driver, candidate.model),
+    );
   const optionsIn = (tier: ReadonlyArray<AutoCandidate>, allowOverCap: boolean) =>
     tier.flatMap((candidate, order) =>
       providers
         .filter(
           (provider) =>
             provider.driver === (candidate.driver as ProviderDriverKind) &&
-            open(provider, candidate.model) &&
+            open(provider, candidate) &&
             (allowOverCap || !overDailyCap(provider, candidate.model, input)),
         )
         .map((provider) => ({ provider, candidate, order })),
     );
+
+  // Below High, a Claude account with Fable room is held back for High: its other models spend
+  // the weekly quota Fable runs on. It takes such work only when nothing else has room. Once Fable
+  // is spent until its reset, nothing is left to hold the account's quota for.
+  const heldForFable = (option: AutoOption) =>
+    level !== "high" &&
+    option.provider.driver === "claudeAgent" &&
+    !option.candidate.ownAllowance &&
+    open(option.provider, fable("high"));
+  const hasRoom = (option: AutoOption) =>
+    budgetRank(option.provider, option.candidate.model, input.now) < 2;
+  const bestIn = (options: ReadonlyArray<AutoOption>) =>
+    bestOption(
+      options.filter((option) => !heldForFable(option) && hasRoom(option)),
+      input.now,
+      input,
+    ) ?? bestOption(options, input.now, input);
 
   const current = input.current;
   if (current && !isAutoModelSlug(current.model)) {
@@ -566,13 +1317,20 @@ export function resolveAutoModelSelection(
     if (
       provider &&
       candidate &&
-      open(provider, candidate.model) &&
+      open(provider, candidate) &&
       !overDailyCap(provider, candidate.model, input) &&
       budgetRank(provider, candidate.model, input.now) < 2 &&
-      !betterHasRoom
+      !betterHasRoom &&
+      // A thread parked on the held-back account leaves once another one has room.
+      !(
+        heldForFable({ provider, candidate, order: 0 }) &&
+        optionsIn(tiers[tierIndex] ?? [], false).some(
+          (option) => !heldForFable(option) && hasRoom(option),
+        )
+      )
     ) {
       return {
-        selection: toSelection(provider, candidate, level),
+        selection: toSelection(provider, candidate, level, adaptive, swarm, strong, planning),
         level,
         sticky: true,
         pool: autoQuotaPool(provider.driver, candidate.model),
@@ -582,10 +1340,18 @@ export function resolveAutoModelSelection(
 
   for (const allowOverCap of [false, true]) {
     for (const tier of tiers) {
-      const best = bestOption(optionsIn(tier, allowOverCap), input.now, input);
+      const best = bestIn(optionsIn(tier, allowOverCap));
       if (best) {
         return {
-          selection: toSelection(best.provider, best.candidate, level),
+          selection: toSelection(
+            best.provider,
+            best.candidate,
+            level,
+            adaptive,
+            swarm,
+            strong,
+            planning,
+          ),
           level,
           sticky: false,
           pool: autoQuotaPool(best.provider.driver, best.candidate.model),

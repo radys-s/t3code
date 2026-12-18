@@ -2,7 +2,7 @@ import { EnvironmentId, type MachineStatus } from "@t3tools/contracts";
 import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
-import { claudeAccountUsage, machineChips } from "./machineBar.logic";
+import { machineChips, subscriptionUsage } from "./machineBar.logic";
 
 const GiB = 1024 ** 3;
 
@@ -73,7 +73,7 @@ describe("machineChips", () => {
   });
 });
 
-describe("claudeAccountUsage", () => {
+describe("subscriptionUsage", () => {
   const account = (
     key: string,
     displayName: string | null,
@@ -92,9 +92,23 @@ describe("claudeAccountUsage", () => {
     limits: { checkedAt: "2026-11-21T10:00:00.000Z", windows },
   });
 
-  it("reads each Claude account's 5-hour and all-model weekly windows", () => {
+  it("labels Claude A, B and W and Codex apart, with their 5-hour and all-model weekly use", () => {
     expect(
-      claudeAccountUsage([
+      subscriptionUsage([
+        account(
+          "codex",
+          null,
+          [
+            { id: "primary", kind: "session", label: "Session", usedPercent: 10 },
+            { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 30 },
+          ],
+          "codex" as LimitAccount["driver"],
+        ),
+        account("w", "ClaudeW", [
+          { id: "five_hour", kind: "session", label: "5h", usedPercent: 28 },
+          { id: "seven_day_fable", kind: "weekly", label: "Weekly · Fable", usedPercent: 100 },
+          { id: "seven_day", kind: "weekly", label: "Week", usedPercent: 7 },
+        ]),
         account("b", "Auto B", [
           { id: "five_hour", kind: "session", label: "5h", usedPercent: 99.4 },
           { id: "seven_day", kind: "weekly", label: "Week", usedPercent: 19 },
@@ -102,24 +116,23 @@ describe("claudeAccountUsage", () => {
         account("a", "Auto", [
           { id: "five_hour", kind: "session", label: "5h", usedPercent: 45 },
           {
-            id: "seven_day_fable",
+            id: "seven_day_opus",
             kind: "weekly",
-            label: "Fable week",
+            label: "Opus week",
             usedPercent: 100,
-            modelIds: ["claude-fable-5-2"],
+            modelIds: ["claude-opus-5-5"],
           },
           { id: "seven_day", kind: "weekly", label: "Week", usedPercent: 60 },
         ]),
-        account(
-          "codex",
-          "Codex",
-          [{ id: "5h", kind: "session", label: "5h", usedPercent: 10 }],
-          "codex" as LimitAccount["driver"],
-        ),
+        account("w2", "Auto W", []),
+        account("agy", "Antigravity A", [], "antigravity" as LimitAccount["driver"]),
       ]),
     ).toEqual([
-      { key: "a", label: "A", session: 45, weekly: 60 },
-      { key: "b", label: "B", session: 99.4, weekly: 19 },
+      { key: "a", label: "A", name: "Claude A", session: 45, weekly: 60 },
+      { key: "b", label: "B", name: "Claude B", session: 99.4, weekly: 19 },
+      { key: "w", label: "W", name: "Claude W", session: 28, weekly: 7 },
+      { key: "w2", label: "W", name: "Claude W", session: null, weekly: null },
+      { key: "codex", label: "Cx", name: "Codex", session: 10, weekly: 30 },
     ]);
   });
 });

@@ -5,9 +5,10 @@ import {
   MessageId,
   type OrchestrationV2ThreadShell,
   type RunId,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
-import { autoQuotaPool, routedAutoLevel } from "@t3tools/shared/autoModel";
+import { autoBenchPool, isAdaptiveAutoSelection, routedAutoLevel } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -20,8 +21,12 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { autoWorkerBench, type WorkerFailureFacts, workerBench } from "./AutoWorkerBench.ts";
 import { configureAutoRoutingState, markAutoCooldown } from "./AutoCooldown.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as WorkerModelFallbackService from "./WorkerModelFallbackService.ts";
+
+export { autoWorkerBench } from "./AutoWorkerBench.ts";
 
 /** Failures that mean "this account has no room right now", besides the usage_limit class. */
 const CAPACITY_CODES: ReadonlySet<string> = new Set([
@@ -42,6 +47,13 @@ const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
 export const MAX_FAILOVERS_PER_HOUR = 6;
 /** The run's error item lands around the same time as the run update; let the shell catch up. */
 const SETTLE_DELAY_MS = 1_500;
+/** Any other status still lets the run fail over, or already settled it. */
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "interrupted",
+  "cancelled",
+  "rolled_back",
+]);
 
 const AUTO_FAILOVER_TEXT =
   "Auto moved this thread to another subscription because the last one hit its usage limit. Continue where you left off.";
@@ -109,7 +121,9 @@ export function autoFailoverPlan(input: {
       messageId: MessageId.make(`auto-failover:${shell.id}:${runId}`),
       threadId: shell.id,
       // The Auto level row; routing replaces it with the next usable subscription.
-      modelSelection: { instanceId: shell.modelSelection.instanceId, model: `auto-${level}` },
+      modelSelection: isAdaptiveAutoSelection(shell.modelSelection)
+        ? shell.modelSelection
+        : { instanceId: shell.modelSelection.instanceId, model: `auto-${level}` },
       text: AUTO_FAILOVER_TEXT,
       attachments: [],
       createdBy: "agent",
@@ -136,6 +150,31 @@ export function admitFailover(history: Array<number>, nowMs: number): boolean {
 }
 
 /**
+ * The bench for a replacement model that failed after a retry: null when no replacement
+ * actually ran, so a failed switch or prompt never benches the model it never used.
+ */
+export function autoReplacementBench(input: {
+  readonly provider: ServerProvider | undefined;
+  readonly replacement: WorkerModelFallbackService.WorkerFallbackReplacement | undefined;
+  readonly failure: WorkerFailureFacts;
+  readonly nowMs: number;
+}): { readonly untilMs: number; readonly pool: string } | null {
+  if (input.provider === undefined || input.replacement === undefined) return null;
+  return workerBench({
+    provider: input.provider,
+    model: input.replacement.replacementModel,
+    nowMs: input.nowMs,
+    failure: input.failure,
+  });
+}
+
+/** What a run update means for fallback state: act on a failure, drop it when the run ended. */
+export function autoRunUpdateAction(status: string): "failover" | "release" | "wait" {
+  if (status === "failed") return "failover";
+  return TERMINAL_RUN_STATUSES.has(status) ? "release" : "wait";
+}
+
+/**
  * Fork feature: when a run on an Auto thread fails because its subscription hit a usage limit
  * (or has no capacity), the thread moves on at once to the next subscription Auto picks, instead
  * of waiting hours for that account to reset.
@@ -145,6 +184,9 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const fallbackBridge = yield* Effect.serviceOption(
+    WorkerModelFallbackService.WorkerModelFallbackBridge,
+  );
   const path = yield* Path.Path;
   configureAutoRoutingState(
     path.join(stateDir, "auto-routing.json"),
@@ -158,14 +200,58 @@ export const make = Effect.gen(function* () {
       const shell = yield* orchestrator.getThreadShell(threadId);
       if (shell === null) return;
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      const plan = autoFailoverPlan({ shell, runId, failedInstanceId, nowMs });
-      if (plan === null) return;
-      // Bench the instance either way, so the next message the user sends routes around it.
-      // A usage limit on Antigravity benches only that model's pool (Hydrogen running out leaves
-      // its Claude and Flash models usable); anything else benches the whole instance.
       const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
-      const driver = providers.find((p) => p.instanceId === plan.failedInstanceId)?.driver;
-      const pool = plan.modelLimit && driver ? autoQuotaPool(driver, failedModel) : "*";
+      const failed = providers.find((p) => p.instanceId === failedInstanceId);
+      // Read once whatever the plan says: a recorded replacement belongs to this run, and
+      // leaving it would bench it later under another run's error.
+      const replacement = Option.isSome(fallbackBridge)
+        ? yield* fallbackBridge.value.take(runId)
+        : undefined;
+      if (replacement !== undefined) {
+        // The adapter records a replacement only after its switch and prompt went through,
+        // so this failure is the replacement's: bench it, not the original again.
+        if (shell.latestRunId === runId) {
+          const bench = autoReplacementBench({
+            provider: failed,
+            replacement,
+            failure: {
+              errorClass: shell.lastErrorClass,
+              errorCode: shell.lastErrorCode,
+              error: shell.lastError,
+              resetAt: shell.usageLimitResetAt,
+            },
+            nowMs,
+          });
+          if (bench !== null) markAutoCooldown(failedInstanceId, bench.untilMs, bench.pool);
+        }
+        return;
+      }
+      const plan = autoFailoverPlan({ shell, runId, failedInstanceId, nowMs });
+      if (plan === null) {
+        const bench = autoWorkerBench({
+          shell,
+          runId,
+          provider: failed,
+          model: failedModel,
+          nowMs,
+        });
+        if (bench !== null) markAutoCooldown(failedInstanceId, bench.untilMs, bench.pool);
+        return;
+      }
+      // Bench the instance either way, so the next message the user sends routes around it.
+      // A usage limit benches only the exhausted pool where the provider says which one
+      // (see autoBenchPool); anything else benches the whole instance.
+      const resetMs = shell.usageLimitResetAt ? Date.parse(shell.usageLimitResetAt) : Number.NaN;
+      const pool =
+        plan.modelLimit && failed
+          ? autoBenchPool(
+              failed,
+              failedModel,
+              nowMs,
+              Number.isFinite(resetMs) ? resetMs : undefined,
+              shell.lastError ?? "",
+            )
+          : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);
       // The same switch as resuming at reset: off means T3 sends nothing on its own.
       if (!(yield* settings.getSettings).autoResumeLimitedThreads) return;
@@ -197,20 +283,27 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("AutoFailoverService.start")(function* () {
     const pending = yield* FiberMap.make<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "failed"
-          ? FiberMap.run(
-              pending,
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        if (event.type !== "run.updated") return Effect.void;
+        const action = autoRunUpdateAction(event.payload.status);
+        if (action === "failover") {
+          return FiberMap.run(
+            pending,
+            event.threadId,
+            failOver(
               event.threadId,
-              failOver(
-                event.threadId,
-                event.payload.id,
-                event.payload.providerInstanceId,
-                event.payload.modelSelection.model,
-              ),
-            )
-          : Effect.void,
-      ),
+              event.payload.id,
+              event.payload.providerInstanceId,
+              event.payload.modelSelection.model,
+            ),
+          );
+        }
+        // A run that ended any other way keeps no claim or replacement: only a failure reads them.
+        if (action === "wait") return Effect.void;
+        return Option.isSome(fallbackBridge)
+          ? fallbackBridge.value.release(event.payload.id)
+          : Effect.void;
+      }),
     );
   });
   return { start };

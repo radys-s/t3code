@@ -8,15 +8,18 @@ import { makePendingClaudeProvider } from "./ClaudeProvider.ts";
 const defaultSettings = Schema.decodeSync(ClaudeSettings)({});
 
 describe("makePendingClaudeProvider", () => {
-  it.effect("lists Auto Low, Medium and High after the real models, with no settings", () =>
-    Effect.gen(function* () {
-      const provider = yield* makePendingClaudeProvider(defaultSettings);
-      expect(provider.models[0]?.slug).toMatch(/^claude-/);
-      expect(provider.models.slice(-3).map((model) => [model.slug, model.name])).toEqual([
-        ["auto-low", "Auto Low"],
-        ["auto-medium", "Auto Medium"],
-        ["auto-high", "Auto High"],
-      ]);
-    }),
+  it.effect(
+    "lists the fixed and adaptive Auto choices after the real models, with no settings",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* makePendingClaudeProvider(defaultSettings);
+        expect(provider.models[0]?.slug).toMatch(/^claude-/);
+        expect(provider.models.slice(-4).map((model) => [model.slug, model.name])).toEqual([
+          ["auto-low", "Auto Low"],
+          ["auto-medium", "Auto Medium"],
+          ["auto-high", "Auto High"],
+          ["auto-adaptive", "Auto Adaptive"],
+        ]);
+      }),
   );
 });

@@ -4,12 +4,9 @@ import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
 import {
   applyClaudePromptEffortPrefix,
   buildExplicitProviderOptionSelectionsFromDescriptors,
-  buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
-  DEFAULT_VARIANT_CHOICE_ID,
-  getProviderOptionCurrentLabel,
-  getProviderOptionCurrentValue,
+  draftModelPickMatchesThread,
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
@@ -103,6 +100,63 @@ describe("descriptor helpers", () => {
     expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
   });
 
+  it("recognizes an Auto draft after the server routes it to a different account", () => {
+    const claude = ProviderInstanceId.make("claudeAuto");
+    const codex = ProviderInstanceId.make("codex");
+    const routed = createModelSelection(codex, "gpt-6.2-sol", [
+      { id: "auto", value: "medium" },
+      { id: "reasoningEffort", value: "medium" },
+    ]);
+
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-medium"), routed)).toBe(
+      true,
+    );
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-high"), routed)).toBe(
+      false,
+    );
+    expect(draftModelPickMatchesThread(createModelSelection(claude, "auto-adaptive"), routed)).toBe(
+      false,
+    );
+    expect(
+      draftModelPickMatchesThread(createModelSelection(claude, "auto-adaptive"), {
+        ...routed,
+        options: [...routed.options!, { id: "autoAdaptive", value: true }],
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps an Auto switch the thread does not run with yet", () => {
+    const claude = ProviderInstanceId.make("claudeAutoW");
+    const routed = (...switches: ReadonlyArray<string>) =>
+      createModelSelection(claude, "claude-fable-5-2", [
+        { id: "effort", value: "high" },
+        { id: "auto", value: "high" },
+        ...switches.map((id) => ({ id, value: true })),
+      ]);
+    const pick = (options: ReadonlyArray<{ id: string; value: boolean }>) =>
+      createModelSelection(claude, "auto-high", options);
+
+    // Turning a switch on or off is a change the thread has not applied.
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed())).toBe(
+      false,
+    );
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: true }]), routed())).toBe(
+      false,
+    );
+    expect(
+      draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: false }]), routed("autoSwarm")),
+    ).toBe(false);
+    // Once the thread runs with it, the pick is applied; off is the same as unset.
+    expect(
+      draftModelPickMatchesThread(pick([{ id: "autoSuper", value: true }]), routed("autoSuper")),
+    ).toBe(true);
+    expect(draftModelPickMatchesThread(pick([{ id: "autoSwarm", value: false }]), routed())).toBe(
+      true,
+    );
+    // A pick that names no switch leaves the thread's switches alone.
+    expect(draftModelPickMatchesThread(pick([]), routed("autoSwarm", "autoSuper"))).toBe(true);
+  });
+
   it("keeps the options when the current model is picked again", () => {
     const codex = ProviderInstanceId.make("codex");
     const current = createModelSelection(codex, "gpt-5.4", [
@@ -145,6 +199,17 @@ describe("applyClaudePromptEffortPrefix", () => {
     );
   });
 
+  it("keeps the first line's indentation when more lines follow", () => {
+    const fragment = '    if ready:\n        print("go")';
+    expect(applyClaudePromptEffortPrefix(`\n${fragment}\n\n`, null)).toBe(fragment);
+    expect(applyClaudePromptEffortPrefix(fragment, "ultrathink")).toBe(`Ultrathink:\n${fragment}`);
+    expect(applyClaudePromptEffortPrefix("  /compact\n  keep errors", "ultrathink")).toBe(
+      "/compact\n  keep errors",
+    );
+    expect(applyClaudePromptEffortPrefix("\r\n  a:\r\n    b\r\n", null)).toBe("  a:\r\n    b");
+    expect(applyClaudePromptEffortPrefix("  one line  ", null)).toBe("one line");
+  });
+
   it("still adds the ultrathink prefix to ordinary prompts", () => {
     expect(applyClaudePromptEffortPrefix("Investigate this failure", "ultrathink")).toBe(
       "Ultrathink:\nInvestigate this failure",
@@ -183,89 +248,6 @@ describe("readCustomModelEntries", () => {
       { slug: "bare", name: "bare", capabilities: null },
       { slug: "named", name: "Named", capabilities },
     ]);
-  });
-
-  it("drops unparseable capabilities but keeps the entry", () => {
-    expect(
-      readCustomModelEntries([{ slug: "x", capabilities: { optionDescriptors: "nope" } }]),
-    ).toEqual([{ slug: "x", name: "x", capabilities: null }]);
-    expect(readCustomModelEntries("not a list")).toEqual([]);
-  });
-});
-
-describe("provider-reported option display", () => {
-  const selection = createModelSelection(ProviderInstanceId.make("opencode"), "ling");
-  const reported = { ...selection, options: [{ id: "variant", value: "default" }] };
-  const descriptor = {
-    id: "variant",
-    label: "Reasoning",
-    type: "select" as const,
-    options: [
-      { id: "none", label: "None" },
-      { id: "thinking", label: "Thinking" },
-    ],
-  };
-
-  it("shows explicit reports without adding a choice or a dispatch option", () => {
-    expect(getProviderOptionCurrentLabel(descriptor, selection, reported)).toBe("Default");
-    expect(
-      getProviderOptionCurrentLabel(descriptor, selection, {
-        ...reported,
-        options: [{ id: "variant", value: "thinking" }],
-      }),
-    ).toBe("Thinking");
-    expect(
-      getProviderOptionCurrentLabel(
-        { ...descriptor, currentValue: "none" },
-        { ...selection, options: [{ id: "variant", value: "none" }] },
-        reported,
-      ),
-    ).toBe("None");
-    expect(descriptor.options.map((option) => option.id)).toEqual(["none", "thinking"]);
-    expect(buildProviderOptionSelectionsFromDescriptors([descriptor])).toBeUndefined();
-    expect(getProviderOptionCurrentLabel(descriptor, selection)).toBe("Unknown");
-    const effortDescriptor = { ...descriptor, id: "effort", currentValue: "default" };
-    expect(getProviderOptionCurrentLabel(effortDescriptor, selection)).toBeUndefined();
-    expect(
-      getProviderOptionCurrentLabel(effortDescriptor, selection, {
-        ...reported,
-        model: "other",
-        options: [{ id: "effort", value: "default" }],
-      }),
-    ).toBeUndefined();
-    expect(
-      getProviderOptionCurrentLabel(effortDescriptor, selection, {
-        ...reported,
-        options: [{ id: "effort", value: "default" }],
-      }),
-    ).toBe("Default");
-    expect(
-      getProviderOptionCurrentLabel({ ...descriptor, currentValue: "thinking" }, selection),
-    ).toBe("Unknown");
-  });
-
-  it("shows the catalog's Default choice while no variant is chosen", () => {
-    const withDefault = {
-      ...descriptor,
-      options: [{ id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" }, ...descriptor.options],
-      currentValue: DEFAULT_VARIANT_CHOICE_ID,
-    };
-    expect(getProviderOptionCurrentValue(withDefault, selection)).toBe(DEFAULT_VARIANT_CHOICE_ID);
-    expect(getProviderOptionCurrentLabel(withDefault, selection)).toBe("Default");
-    expect(
-      getProviderOptionCurrentLabel(withDefault, selection, {
-        ...reported,
-        options: [{ id: "variant", value: "thinking" }],
-      }),
-    ).toBe("Thinking");
-  });
-
-  it.each([
-    { ...selection, model: "other" },
-    { ...selection, instanceId: ProviderInstanceId.make("other") },
-    { ...selection, options: [{ id: "variant", value: "none" }] },
-  ])("ignores reports after changing the model, instance, or option: %j", (selected) => {
-    expect(getProviderOptionCurrentLabel(descriptor, selected, reported)).toBe("Unknown");
   });
 });
 

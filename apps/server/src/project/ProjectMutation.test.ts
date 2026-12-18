@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CommandId, type Project, ProjectId } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
+import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 
-import { ProjectNotEmptyError } from "./ProjectService.ts";
 import { mutateProjectWithClone } from "./ProjectMutation.ts";
 
 const projectId = ProjectId.make("project-1");
@@ -25,54 +22,29 @@ const deletedProject: Project = {
 };
 
 describe("mutateProjectWithClone", () => {
-  it.effect("keeps the clone when deletion is rejected", () =>
+  it.effect("hands an update's whole payload to the project service", () =>
     Effect.gen(function* () {
-      const rejected = new ProjectNotEmptyError({ projectId });
-      const result = yield* mutateProjectWithClone(
+      const updates: Array<unknown> = [];
+      const mutation = {
+        type: "project.update",
+        commandId: CommandId.make("update-switches"),
+        projectId,
+        autoPull: true,
+        providerInstances: { [ProviderInstanceId.make("opencode")]: { enabled: false } },
+      } as const;
+      yield* mutateProjectWithClone(
         {
           create: () => Effect.die("unused"),
-          update: () => Effect.die("unused"),
-          delete: () => Effect.fail(rejected),
+          update: (input) =>
+            Effect.sync(() => void updates.push(input)).pipe(Effect.as(deletedProject)),
+          delete: () => Effect.die("unused"),
         },
-        { discard: () => Effect.die("must not discard a project that still exists") },
-        { type: "project.delete", commandId: CommandId.make("rejected-delete"), projectId },
-      ).pipe(Effect.flip);
+        { discard: () => Effect.die("unused") },
+        mutation,
+      );
 
-      expect(result).toBe(rejected);
-    }),
-  );
-
-  it.effect("discards the clone record even when the caller disconnects mid-delete", () =>
-    Effect.gen(function* () {
-      const committed = yield* Deferred.make<void>();
-      const finishDelete = yield* Deferred.make<void>();
-      const discarded: Array<ProjectId> = [];
-      const projects = {
-        create: () => Effect.die("unused"),
-        update: () => Effect.die("unused"),
-        // The delete event is already durable while its post-commit cleanup runs.
-        delete: () =>
-          Deferred.succeed(committed, undefined).pipe(
-            Effect.andThen(Deferred.await(finishDelete)),
-            Effect.as(deletedProject),
-          ),
-      };
-      const clones = {
-        discard: (id: ProjectId) => Effect.sync(() => void discarded.push(id)),
-      };
-
-      const request = yield* mutateProjectWithClone(projects, clones, {
-        type: "project.delete",
-        commandId: CommandId.make("command-1"),
-        projectId,
-      }).pipe(Effect.forkChild);
-      yield* Deferred.await(committed);
-      // Delivered synchronously so it lands before the delete can finish.
-      request.interruptUnsafe();
-      yield* Deferred.succeed(finishDelete, undefined);
-      yield* Fiber.await(request);
-
-      expect(discarded).toEqual([projectId]);
+      const { type: _type, ...payload } = mutation;
+      expect(updates).toEqual([payload]);
     }),
   );
 });

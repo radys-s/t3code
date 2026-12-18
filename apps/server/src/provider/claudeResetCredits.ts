@@ -19,7 +19,12 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const Credentials = Schema.Struct({
-  claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
+  claudeAiOauth: Schema.optional(
+    Schema.Struct({
+      accessToken: Schema.optional(Schema.String),
+      rateLimitTier: Schema.optional(Schema.String),
+    }),
+  ),
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
@@ -199,6 +204,23 @@ const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function
   const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
   return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
 });
+
+/** How many times the base plan's quota a rate-limit tier gives: `default_claude_max_5x` is 5. */
+export function claudePlanScale(rateLimitTier: string | undefined): number | undefined {
+  const times = rateLimitTier?.match(/_(\d+)x$/)?.[1];
+  return times === undefined ? undefined : Number(times);
+}
+
+/** The signed-in plan's size from Claude's sign-in file; undefined for the base plan or when unknown. */
+export const readClaudePlanScale = Effect.fn("readClaudePlanScale")(
+  function* (configDir: string) {
+    if ((yield* HostProcess.Platform) === "darwin") return undefined;
+    const path = yield* Path.Path;
+    const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
+    return claudePlanScale(credentials.claudeAiOauth?.rateLimitTier);
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 const withClaudeHeaders = (token: string, version: string) =>
   HttpClientRequest.setHeaders({

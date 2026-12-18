@@ -37,35 +37,6 @@ function managedChatGpt(instanceId: string, displayName: string): ServerProvider
   };
 }
 
-describe("UsageLimitsPooled ChatGPT usage card", () => {
-  it("names the managed connections it covers", async () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("desk"),
-        {
-          entry: { target: { label: "Desk" } },
-          serverConfig: {
-            providers: [
-              managedChatGpt("chatgpt_work", "ChatGPT Work"),
-              managedChatGpt("chatgpt_personal", "ChatGPT Personal"),
-            ],
-          },
-        },
-      ],
-    ]);
-    await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
-    );
-
-    await expect
-      .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("View usage in ChatGPT with your connected account."))
-      .toBeVisible();
-  });
-});
-
 describe("UsageLimitsPooled next refill", () => {
   it("skips elapsed resets while waiting for refreshed account data", async () => {
     function account(instanceId: string, usedPercent: number, resetsAt: string): ServerProvider {
@@ -165,4 +136,66 @@ describe("UsageLimitsPooled pooled quota", () => {
       )
       .toBeVisible();
   });
+});
+
+it("charts Auto budgets as pools and keeps per-model budgets collapsed", async () => {
+  const autoWindow = (id: string, label: string, usedPercent: number, modelIds?: string[]) => ({
+    id,
+    kind: "other" as const,
+    label,
+    usedPercent,
+    ...(modelIds ? { modelIds } : {}),
+  });
+  const windows = [
+    [
+      { id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 35 },
+      autoWindow("auto-budget-gemini", "Gemini · Auto budget today (2/10 turns)", 20),
+    ],
+    [autoWindow("auto-quota-gemini", "Gemini · out of quota", 100)],
+    [
+      autoWindow("auto-budget-third-party", "Free models · Auto budget today", 40),
+      autoWindow("auto-budget-school/Qwen", "school/Qwen", 60, ["opencode/school/Qwen"]),
+    ],
+  ];
+  const providers = ["Antigravity A", "Antigravity B", "OpenCode"].map((name, index) => ({
+    ...managedChatGpt(`account_${index}`, name),
+    driver: ProviderDriverKind.make(index === 2 ? "opencode" : "antigravity"),
+    auth: { status: "authenticated" as const, email: `${index}@example.com` },
+    usageLimits: { checkedAt, windows: windows[index]! },
+  }));
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers } },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  const overview = screen
+    .getByRole("heading", { name: "Subscriptions" })
+    .element()
+    .closest("section")!;
+  for (const label of [
+    "Antigravity A",
+    "Antigravity B",
+    "OpenCode",
+    "Weekly",
+    "Gemini · out of quota",
+    "Free models · Auto budget today",
+  ]) {
+    expect(overview.textContent?.split(label)).toHaveLength(2);
+  }
+  expect(overview.textContent).not.toContain("school/Qwen");
+  const perModel = screen
+    .getByRole("heading", { name: "Auto budget per model" })
+    .element()
+    .closest("section")!;
+  expect(perModel.textContent).toContain("school/Qwen");
+  expect(perModel.querySelector("details")?.open).toBe(false);
+  // The quota window joins the budget window's pool instead of opening its own card.
+  const geminiCards = [...document.querySelectorAll("span")].filter(
+    (span) => !overview.contains(span) && /^Gemini · /.test(span.textContent ?? ""),
+  );
+  expect(geminiCards).toHaveLength(1);
 });

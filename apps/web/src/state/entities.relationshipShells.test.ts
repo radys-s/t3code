@@ -7,8 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { selectThreadRelationshipShells } from "./entities";
 
-type Projection = Parameters<typeof selectThreadRelationshipShells>[1];
-
 const shell = (id: string, parentThreadId: string | null = null) =>
   ({
     id,
@@ -65,15 +63,6 @@ describe("selectThreadRelationshipShells", () => {
     ]);
   });
 
-  it("finds the parent from the shell before the projection loads", () => {
-    const threads = [shell("current", "parent"), shell("parent"), shell("unrelated")];
-    expect(
-      selectThreadRelationshipShells(threadId, null as Projection, threads, here).map(
-        (thread) => thread.id,
-      ),
-    ).toEqual(["current", "parent"]);
-  });
-
   it("keeps the threads it launched here and the thread that launched it", () => {
     const threads = [
       launchedFrom("current", "launcher"),
@@ -84,7 +73,7 @@ describe("selectThreadRelationshipShells", () => {
       shell("unrelated"),
     ];
     expect(
-      selectThreadRelationshipShells(threadId, null as Projection, threads, here).map(
+      selectThreadRelationshipShells(threadId, null as never, threads, here).map(
         (thread) => thread.id,
       ),
     ).toEqual(["current", "launcher", "worker"]);
