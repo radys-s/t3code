@@ -416,9 +416,12 @@ export function isSwarmAutoSelection(selection: ModelSelection | null | undefine
   return stampedLevel(selection) !== undefined && swarmOption(selection) === true;
 }
 
+/** A swarm fills every free slot at any level; the free pools' own limits bench the rest. */
+const SWARM_WORKER_LIMIT = 16;
+
 /** Workers an Auto orchestrator may run at once; a swarm runs many more. */
 function autoWorkerLimit(level: AutoLevel, swarm = false): number {
-  return (swarm ? { low: 3, medium: 10, high: 10 } : { low: 2, medium: 5, high: 6 })[level];
+  return swarm ? SWARM_WORKER_LIMIT : { low: 2, medium: 5, high: 6 }[level];
 }
 
 const AUTO_LEAD_KEEPS =
@@ -429,7 +432,7 @@ const FREE_WORKER_BRIEF =
 
 /** What a swarm changes for the orchestrator, for both Auto turn notes. */
 function autoSwarmNote(level: AutoLevel): string {
-  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Run up to ${autoWorkerLimit(level, true)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
+  return `Auto workers: swarm. Split the work into small independent briefs and hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Workers are free models, and in a swarm T3 may pick ones that train on inputs; the auto skill says which code each may get. Start as many workers as there are independent pieces, up to ${autoWorkerLimit(level, true)} at once, and keep every slot full until the work runs out or T3 says every worker is out; T3 runs each at its model's highest effort. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
 }
 
 /** The default where a project leaves free workers on: their daily allowance is spent first. */
@@ -815,6 +818,20 @@ function oneStepUp(effort: string, offered: ReadonlyArray<string>): string {
   const from = EFFORT_LADDER.indexOf(effort);
   if (from === -1) return effort;
   return EFFORT_LADDER.slice(from + 1).find((step) => offered.includes(step)) ?? effort;
+}
+
+/** A swarm worker runs at the highest effort its model offers. */
+export function maxEffortOptions(provider: ServerProvider | undefined, model: string) {
+  const descriptors =
+    provider?.models.find((entry) => entry.slug === model)?.capabilities?.optionDescriptors ?? [];
+  for (const id of EFFORT_OPTION_IDS[provider?.driver ?? ""] ?? []) {
+    const descriptor = descriptors.find((entry) => entry.id === id);
+    if (descriptor?.type !== "select") continue;
+    const offered = descriptor.options.map((choice) => choice.id);
+    const value = EFFORT_LADDER.findLast((step) => offered.includes(step));
+    if (value !== undefined) return [{ id, value }];
+  }
+  return undefined;
 }
 
 function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
