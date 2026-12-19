@@ -11,6 +11,7 @@ import {
   isAutoOrchestratorOnlyTarget,
   isAutoStrongWorker,
   autoModelOptionDescriptors,
+  maxEffortOptions,
   autoStateNote,
   AUTO_REPLY_NOTE,
   autoPickOptions,
@@ -2011,9 +2012,9 @@ describe("Auto switches", () => {
         (slug) => autoModelOptionDescriptors(slug)[0]?.description,
       ),
     ).toEqual([
-      "Up to 3 free workers at once. The lead still plans and reviews.",
-      "Up to 10 free workers at once. The lead still plans and reviews.",
-      "Up to 10 free workers at once. The lead still plans and reviews.",
+      "Up to 16 free workers at once. The lead still plans and reviews.",
+      "Up to 16 free workers at once. The lead still plans and reviews.",
+      "Up to 16 free workers at once. The lead still plans and reviews.",
       "Many free workers at once. The lead still plans and reviews.",
     ]);
   });
@@ -2141,9 +2142,9 @@ describe("Auto switches", () => {
       "6",
     ]);
     expect([workers("low", true), workers("medium", true), workers("high", true)]).toEqual([
-      "3",
-      "10",
-      "10",
+      "16",
+      "16",
+      "16",
     ]);
     const note = autoOrchestratorNote("medium", {
       swarm: true,
@@ -2151,7 +2152,7 @@ describe("Auto switches", () => {
       freeWorkers: true,
     });
     expect(note).toContain("Auto workers: swarm. Split the work into small independent briefs");
-    expect(note).toContain("Run up to 10 workers at once");
+    expect(note).toContain("up to 16 at once, and keep every slot full");
     expect(note).toContain("Give every worker a goal, scope and check");
     expect(note).toContain("read every worker diff before you accept it");
     expect(note).not.toContain("over about 15 lines");
@@ -2209,7 +2210,7 @@ describe("Auto switches", () => {
     expect(note(false, false)).not.toContain("Swarm switch does nothing");
     expect(note(true, false)).toContain("at most 5 at once");
     expect(note(true, true)).toContain("Auto workers: swarm.");
-    expect(note(true, true)).toContain("at most 10 at once");
+    expect(note(true, true)).toContain("at most 16 at once");
     expect(note(true, true)).toContain("Give every worker a goal, scope and check");
   });
 
@@ -2283,5 +2284,49 @@ describe("Auto switches", () => {
     ).toContain("claude-sonnet-5-5");
     expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/hy4-flash-free")).toBe(false);
+  });
+});
+
+describe("maxEffortOptions", () => {
+  const opencode = (model: Record<string, unknown>): ServerProvider =>
+    ({
+      ...claude("opencode", 0, false),
+      driver: ProviderDriverKind.make("opencode"),
+      models: [model],
+    }) as unknown as ServerProvider;
+
+  const variantModel = (options: ReadonlyArray<string>) => ({
+    slug: "opencode/test",
+    name: "test",
+    isCustom: false,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "variant",
+          label: "Variant",
+          type: "select" as const,
+          options: options.map((id) => ({ id, label: id })),
+        },
+      ],
+    },
+  });
+
+  const plainModel = { slug: "opencode/plain", name: "plain", isCustom: false, capabilities: {} };
+
+  it("returns the highest ladder effort the model's variant options offer", () => {
+    // The option order does not matter: the last ladder step the model offers wins.
+    expect(
+      maxEffortOptions(opencode(variantModel(["max", "low", "high"])), "opencode/test"),
+    ).toEqual([{ id: "variant", value: "max" }]);
+    expect(maxEffortOptions(opencode(variantModel(["low", "medium"])), "opencode/test")).toEqual([
+      { id: "variant", value: "medium" },
+    ]);
+  });
+
+  it("returns undefined without a provider, model, effort descriptor or ladder value", () => {
+    expect(maxEffortOptions(undefined, "opencode/test")).toBeUndefined();
+    expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/test")).toBeUndefined();
+    expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/missing")).toBeUndefined();
+    expect(maxEffortOptions(opencode(plainModel), "opencode/plain")).toBeUndefined();
   });
 });

@@ -205,7 +205,7 @@ it("offers Swarm as a switch on an Auto row and sends it both ways", async () =>
   // Auto High also offers Super: strong models as workers.
   await expect.element(screen.getByRole("switch", { name: "Super" })).toBeInTheDocument();
   // Each switch says what it does, so nobody has to know the keywords.
-  await expect.element(screen.getByText(/Up to 10 free workers/)).toBeVisible();
+  await expect.element(screen.getByText(/Up to 16 free workers/)).toBeVisible();
   await expect.element(screen.getByText(/strong models/)).toBeVisible();
   const swarm = screen.getByRole("switch", { name: "Swarm" });
   await expect.element(swarm).toHaveAttribute("aria-checked", "false");

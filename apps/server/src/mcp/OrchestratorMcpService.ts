@@ -85,6 +85,7 @@ import {
   isAutoModelSelection,
   isAutoStrongWorker,
   autoWorkerGroup,
+  maxEffortOptions,
   isSuperAutoSelection,
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
@@ -2099,12 +2100,22 @@ const make = Effect.gen(function* () {
       );
     }
     const { driverKind: _driverKind, ...rest } = target ?? {};
+    const maxEffort = swarm
+      ? maxEffortOptions(
+          providers.find((provider) => provider.instanceId === pick.instanceId),
+          pick.model,
+        )
+      : undefined;
     return {
       ...rest,
       providerInstanceId: ProviderInstanceId.make(pick.instanceId),
       model: pick.model,
       // Options were chosen for another model and may not apply to this one.
-      ...(pick.model !== target?.model && target?.options !== undefined ? { options: [] } : {}),
+      ...(maxEffort !== undefined
+        ? { options: maxEffort }
+        : pick.model !== target?.model && target?.options !== undefined
+          ? { options: [] }
+          : {}),
     };
   });
 
