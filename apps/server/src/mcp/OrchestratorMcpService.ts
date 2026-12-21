@@ -94,6 +94,11 @@ import {
   superWorkerHasRoom,
 } from "@t3tools/shared/autoModel";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  LOCAL_HERETIC_OPTION_ID,
+  LOCAL_ONLINE_OPTION_ID,
+  localMode,
+} from "@t3tools/shared/localModel";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -163,6 +168,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -355,6 +361,25 @@ function agentStopReason(reason: string | undefined): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export type LmDelegationCheck = (directory: string) => Effect.Effect<boolean>;
+
+export const makeLmDelegationCheck =
+  (runner: ProcessRunner.ProcessRunner["Service"]): LmDelegationCheck =>
+  (directory) =>
+    runner.run({ command: "lm", args: ["--check", directory], timeout: "10 seconds" }).pipe(
+      Effect.map((result) => result.stdout.trim() === "allow"),
+      Effect.orElseSucceed(() => false),
+    );
+
+function stripLocalModeOptions(selection: ModelSelection): ModelSelection {
+  const options = selection.options;
+  if (options === undefined) return selection;
+  const kept = options.filter(
+    (option) => option.id !== LOCAL_HERETIC_OPTION_ID && option.id !== LOCAL_ONLINE_OPTION_ID,
+  );
+  return kept.length === options.length ? selection : { ...selection, options: kept };
 }
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
@@ -1580,6 +1605,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const lmCheck = makeLmDelegationCheck(yield* ProcessRunner.ProcessRunner);
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1621,6 +1647,40 @@ const make = Effect.gen(function* () {
             "This MCP credential does not grant orchestration capabilities.",
           ),
         );
+
+  const localServeCommand = Effect.fn("OrchestratorMcpService.localServeCommand")(function* (
+    instanceId: ProviderInstanceId,
+  ): Effect.fn.Return<string, OrchestratorMcpFailure> {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const config = settings.providerInstances[instanceId]?.config;
+    const serveCommand = (config as { serveCommand?: unknown } | null | undefined)?.serveCommand;
+    return typeof serveCommand === "string" ? serveCommand.trim() : "";
+  });
+
+  const enforceLocalDelegateRules = Effect.fn("OrchestratorMcpService.enforceLocalDelegateRules")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    ): Effect.fn.Return<void, OrchestratorMcpFailure> {
+      const selection = parent.thread.modelSelection;
+      const isLocal =
+        (yield* localServeCommand(selection.instanceId)) !== "" ||
+        selection.options?.some(
+          (option) => option.id === LOCAL_HERETIC_OPTION_ID || option.id === LOCAL_ONLINE_OPTION_ID,
+        ) === true;
+      if (!isLocal) return;
+      if (localMode(selection).heretic) {
+        return yield* failure("invalid_request", "Heretic threads cannot delegate.");
+      }
+      const directory =
+        parent.thread.worktreePath ??
+        (yield* requireProject(parent.thread.projectId)).workspaceRoot;
+      if (!(yield* lmCheck(directory))) {
+        return yield* failure("invalid_request", `lm --check denied delegation into ${directory}.`);
+      }
+    },
+  );
 
   const loadThreadRecords = <K extends ProjectionRecordField>(
     threadId: ThreadId,
@@ -3601,6 +3661,7 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      yield* enforceLocalDelegateRules(parent);
       const autoParent = isAutoModelSelection(parent.thread.modelSelection);
       const implicitFreeWorker =
         input.target?.driverKind === undefined &&
@@ -3649,6 +3710,8 @@ const make = Effect.gen(function* () {
           "That account is too short on quota for a strong worker. Omit target.providerInstanceId so Auto picks the account, or use a normal worker.",
         );
       }
+      // A Local parent cannot hand its child the modes that make a Local thread Local.
+      const childSelection = stripLocalModeOptions(target.modelSelection);
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3747,7 +3810,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
-              modelSelection: target.modelSelection,
+              modelSelection: childSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -4768,4 +4831,5 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
+  | ProcessRunner.ProcessRunner
 > = Layer.effect(OrchestratorMcpService, make);

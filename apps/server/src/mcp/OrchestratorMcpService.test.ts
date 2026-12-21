@@ -95,6 +95,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -5232,6 +5233,248 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
   });
+});
+
+it.layer(layerMcpSupportBase)("OrchestratorMcpService local delegation rules", (it) => {
+  const parentThreadId = ThreadId.make("thread:mcp-local-parent");
+  const childThreadId = ThreadId.make("thread:mcp-local-child");
+  const parentRunId = RunId.make("run:mcp-local-parent");
+  const parentNodeId = NodeId.make("node:mcp-local-root");
+  const taskId = NodeId.make("node:mcp-local-task");
+  const projectId = ProjectId.make("project:mcp-local");
+  const codexInstanceId = ProviderInstanceId.make("codex");
+  const workspaceRoot = "/tmp/mcp-local-workspace";
+
+  const scope: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:mcp-local"),
+    requestNamespace: "provider-session:mcp-local",
+    thread: {
+      threadId: parentThreadId,
+      providerSessionId: "provider-session:mcp-local",
+      providerInstanceId: codexInstanceId,
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  const providerSnapshot = (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ProviderDriverKind;
+    readonly model?: string;
+  }): ServerProvider => ({
+    instanceId: input.instanceId,
+    driver: input.driver,
+    enabled: true,
+    installed: true,
+    version: "test",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-09-13T00:00:00.000Z",
+    models:
+      input.model === undefined
+        ? []
+        : [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  });
+
+  const parentProjection = (
+    modelSelection: ModelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" },
+  ): OrchestrationV2ThreadProjection =>
+    makeThreadProjection(parentThreadId, {
+      thread: {
+        projectId,
+        title: "MCP local parent",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+      runs: [
+        makeRun({
+          id: parentRunId,
+          threadId: parentThreadId,
+          ordinal: 1,
+          status: "running",
+          rootNodeId: parentNodeId,
+          providerInstanceId: codexInstanceId,
+          modelSelection,
+        }),
+      ],
+    });
+
+  const childProjection = makeThreadProjection(childThreadId, {
+    thread: { title: "Child" },
+  });
+
+  const lmLayer = (stdout: string) =>
+    Layer.mock(ProcessRunner.ProcessRunner)({
+      run: ({ command, args }: { command: string; args: readonly string[] }) => {
+        assert.equal(command, "lm");
+        assert.deepEqual(args, ["--check", workspaceRoot]);
+        return Effect.succeed({
+          stdout,
+          stderr: "",
+          code: null,
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+      },
+    });
+
+  const delegate = (
+    modelSelection: ModelSelection,
+    lm: string,
+    label: string,
+    target?: OrchestratorMcpTarget,
+  ) => {
+    const commands: Array<OrchestrationV2ServerCommand> = [];
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const outcome = yield* service
+        .delegateTask(scope, {
+          task: "Do the work.",
+          ...(target === undefined ? {} : { target }),
+          mode: "async",
+          clientRequestId: `local-${label}`,
+        })
+        .pipe(Effect.exit);
+      return { outcome, commands };
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorMcp({
+          settings: {
+            providerInstances: {
+              [codexInstanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { serveCommand: "lm serve" },
+              },
+            },
+          } satisfies TestServerSettingsInput,
+          providers: [
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ],
+          adapterInstanceIds: [codexInstanceId],
+          wrapProjects: (real) =>
+            ProjectService.ProjectService.of({
+              ...real,
+              getById: () =>
+                Effect.succeedSome(makeProject({ id: projectId, title: "local", workspaceRoot })),
+            }),
+          wrapThreads: (real) =>
+            ThreadManagementService.ThreadManagementService.of({
+              ...real,
+              hasReceipt: () => Effect.succeed(false),
+              assertProviderInstanceEnabled: () => Effect.void,
+              isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+              getThreadRecords: (threadId: string) => {
+                if (threadId === parentThreadId) {
+                  const subagents =
+                    commands.length === 0
+                      ? []
+                      : [
+                          makeSubagent({
+                            id: taskId,
+                            threadId: parentThreadId,
+                            childThreadId,
+                          }),
+                        ];
+                  return Effect.succeed(
+                    makeThreadProjection(parentThreadId, {
+                      ...parentProjection(modelSelection),
+                      subagents,
+                    }),
+                  );
+                }
+                return Effect.succeed(childProjection);
+              },
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  commands.push(command);
+                  return {
+                    sequence: 1,
+                    storedEvents: [
+                      subagentUpdatedEvent(
+                        1,
+                        makeSubagent({
+                          id: taskId,
+                          threadId: parentThreadId,
+                          childThreadId,
+                          providerInstanceId: codexInstanceId,
+                          driver: ProviderDriverKind.make("codex"),
+                          model: "gpt-5.4",
+                          status: "running",
+                        }),
+                      ),
+                    ],
+                  };
+                }),
+            }),
+        }).pipe(Layer.provide(lmLayer(lm))),
+      ),
+    );
+  };
+
+  const hereticSelection: ModelSelection = {
+    instanceId: codexInstanceId,
+    model: "gpt-5.4",
+    options: [{ id: "localHeretic", value: true }],
+  };
+  const safeSelection: ModelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+
+  it.effect("refuses delegation from a heretic local parent", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* delegate(hereticSelection, "allow", "heretic");
+      assert.isTrue(Exit.isFailure(outcome));
+      assert.include(JSON.stringify(outcome), "Heretic threads cannot delegate.");
+      assert.lengthOf(commands, 0);
+    }),
+  );
+
+  it.effect("refuses delegation from a safe local parent when lm --check denies", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* delegate(safeSelection, "deny", "deny");
+      assert.isTrue(Exit.isFailure(outcome));
+      assert.include(
+        JSON.stringify(outcome),
+        `lm --check denied delegation into ${workspaceRoot}.`,
+      );
+      assert.lengthOf(commands, 0);
+    }),
+  );
+
+  it.effect("allows delegation from a safe local parent when lm --check allows", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* delegate(safeSelection, "allow", "allow", {
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+      });
+      assert.isTrue(Exit.isSuccess(outcome), JSON.stringify(outcome));
+      assert.lengthOf(commands, 1);
+      const childSelection = (commands[0] as { modelSelection: ModelSelection }).modelSelection;
+      assert.isUndefined(childSelection.options?.find((o) => o.id === "localHeretic"));
+      assert.isUndefined(childSelection.options?.find((o) => o.id === "localOnline"));
+    }),
+  );
+
+  it.effect("leaves delegation from a non-local parent unaffected", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* delegate(safeSelection, "allow", "non-local");
+      assert.isTrue(Exit.isSuccess(outcome), JSON.stringify(outcome));
+      assert.lengthOf(commands, 1);
+      const childSelection = (commands[0] as { modelSelection: ModelSelection }).modelSelection;
+      assert.isUndefined(childSelection.options);
+    }),
+  );
 });
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
