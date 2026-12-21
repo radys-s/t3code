@@ -806,6 +806,24 @@ export const OtlpEndpointCheckResult = Schema.Union([
 ]);
 export type OtlpEndpointCheckResult = typeof OtlpEndpointCheckResult.Type;
 
+export const LocalModelPowerInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  action: Schema.Literals(["on", "off", "status"]),
+});
+export type LocalModelPowerInput = typeof LocalModelPowerInput.Type;
+
+export const LocalModelPowerResult = Schema.Struct({
+  state: Schema.Literals(["running", "starting", "stopped"]),
+});
+export type LocalModelPowerResult = typeof LocalModelPowerResult.Type;
+
+export class LocalModelPowerError extends Schema.TaggedError<LocalModelPowerError>()(
+  "LocalModelPowerError",
+  {
+    message: Schema.String,
+  },
+) {}
+
 /** The client tells the server what it is, so the triage context can name it. */
 export const ServerPrepareTriageInput = Schema.Struct({
   client: AuthClientPresentationMetadata,

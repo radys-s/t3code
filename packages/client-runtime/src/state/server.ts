@@ -2203,6 +2203,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
     }),
+    localModelPower: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:local-model-power",
+      tag: WS_METHODS.serverLocalModelPower,
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,
