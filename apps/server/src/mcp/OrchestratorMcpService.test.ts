@@ -5431,6 +5431,57 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService local delegation rules", (
   };
   const safeSelection: ModelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
 
+  const create = (modelSelection: ModelSelection, lm: string, label: string) => {
+    const commands: Array<OrchestrationV2ServerCommand> = [];
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const outcome = yield* service
+        .createThreads(scope, { threads: [{}], clientRequestId: `create-${label}` })
+        .pipe(Effect.exit);
+      return { outcome, commands };
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorMcp({
+          settings: {
+            providerInstances: {
+              [codexInstanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { serveCommand: "lm serve" },
+              },
+            },
+          } satisfies TestServerSettingsInput,
+          providers: [
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ],
+          adapterInstanceIds: [codexInstanceId],
+          wrapProjects: (real) =>
+            ProjectService.ProjectService.of({
+              ...real,
+              getById: () =>
+                Effect.succeedSome(makeProject({ id: projectId, title: "local", workspaceRoot })),
+            }),
+          wrapThreads: (real) =>
+            ThreadManagementService.ThreadManagementService.of({
+              ...real,
+              hasReceipt: () => Effect.succeed(false),
+              assertProviderInstanceEnabled: () => Effect.void,
+              isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+              getThreadRecords: () => Effect.succeed(parentProjection(modelSelection)),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  commands.push(command);
+                  return { sequence: 1, storedEvents: [] };
+                }),
+            }),
+        }).pipe(Layer.provide(lmLayer(lm))),
+      ),
+    );
+  };
+
   it.effect("refuses delegation from a heretic local parent", () =>
     Effect.gen(function* () {
       const { outcome, commands } = yield* delegate(hereticSelection, "allow", "heretic");
@@ -5473,6 +5524,38 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService local delegation rules", (
       assert.lengthOf(commands, 1);
       const childSelection = (commands[0] as { modelSelection: ModelSelection }).modelSelection;
       assert.isUndefined(childSelection.options);
+    }),
+  );
+
+  it.effect("refuses remote delegation from a heretic local parent", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* delegate(hereticSelection, "allow", "heretic-remote", {
+        environmentId: EnvironmentId.make("environment:mcp-remote"),
+      });
+      assert.isTrue(Exit.isFailure(outcome));
+      assert.include(JSON.stringify(outcome), "Heretic threads cannot delegate.");
+      assert.lengthOf(commands, 0);
+    }),
+  );
+
+  it.effect("refuses thread creation from a heretic local parent", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* create(hereticSelection, "allow", "heretic");
+      assert.isTrue(Exit.isFailure(outcome));
+      assert.include(JSON.stringify(outcome), "Heretic threads cannot delegate.");
+      assert.lengthOf(commands, 0);
+    }),
+  );
+
+  it.effect("refuses thread creation from a safe local parent when lm --check denies", () =>
+    Effect.gen(function* () {
+      const { outcome, commands } = yield* create(safeSelection, "deny", "deny");
+      assert.isTrue(Exit.isFailure(outcome));
+      assert.include(
+        JSON.stringify(outcome),
+        `lm --check denied delegation into ${workspaceRoot}.`,
+      );
+      assert.lengthOf(commands, 0);
     }),
   );
 });

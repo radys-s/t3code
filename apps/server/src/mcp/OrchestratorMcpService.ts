@@ -3563,6 +3563,7 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         const caller = yield* loadCallerRecords(scope.thread.threadId, []);
+        yield* enforceLocalDelegateRules(caller);
         // A retry of a task already recorded gets that task back, as a retry here does.
         const isRetryOfAcceptedDelegation =
           input.clientRequestId !== undefined &&
@@ -4111,6 +4112,7 @@ const make = Effect.gen(function* () {
           );
         }
         const parentNodeId = parentRun.rootNodeId;
+        yield* enforceLocalDelegateRules(parent);
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
@@ -4188,7 +4190,7 @@ const make = Effect.gen(function* () {
                   projectId: parent.thread.projectId,
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
+                  modelSelection: stripLocalModeOptions(target.modelSelection),
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
