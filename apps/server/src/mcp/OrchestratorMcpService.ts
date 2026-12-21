@@ -373,7 +373,7 @@ export const makeLmDelegationCheck =
       Effect.orElseSucceed(() => false),
     );
 
-function stripLocalModeOptions(selection: ModelSelection): ModelSelection {
+export function stripLocalModeOptions(selection: ModelSelection): ModelSelection {
   const options = selection.options;
   if (options === undefined) return selection;
   const kept = options.filter(
@@ -1593,6 +1593,55 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
+export const makeEnforceLocalDelegateRules = (deps: {
+  readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+  readonly projects: ProjectService.ProjectService["Service"];
+  readonly lmCheck: LmDelegationCheck;
+}) => {
+  const requireProject = (projectId: ProjectId) =>
+    deps.projects.getById(projectId).pipe(
+      Effect.mapError((error) =>
+        failure("orchestration_error", `Unable to read project ${projectId}: ${error.message}`),
+      ),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(failure("invalid_request", `Project ${projectId} was not found.`)),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+  const localServeCommand = Effect.fn("OrchestratorMcpService.localServeCommand")(function* (
+    instanceId: ProviderInstanceId,
+  ): Effect.fn.Return<string, OrchestratorMcpFailure> {
+    const settings = yield* deps.serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const config = settings.providerInstances[instanceId]?.config;
+    const serveCommand = (config as { serveCommand?: unknown } | null | undefined)?.serveCommand;
+    return typeof serveCommand === "string" ? serveCommand.trim() : "";
+  });
+  return Effect.fn("OrchestratorMcpService.enforceLocalDelegateRules")(function* (parent: {
+    thread: Pick<OrchestrationV2ThreadShell, "modelSelection" | "worktreePath" | "projectId">;
+  }) {
+    const selection = parent.thread.modelSelection;
+    const isLocal =
+      (yield* localServeCommand(selection.instanceId)) !== "" ||
+      selection.options?.some(
+        (option) => option.id === LOCAL_HERETIC_OPTION_ID || option.id === LOCAL_ONLINE_OPTION_ID,
+      ) === true;
+    if (!isLocal) return;
+    if (localMode(selection).heretic) {
+      return yield* failure("invalid_request", "Heretic threads cannot delegate.");
+    }
+    const directory =
+      parent.thread.worktreePath ?? (yield* requireProject(parent.thread.projectId)).workspaceRoot;
+    if (!(yield* deps.lmCheck(directory))) {
+      return yield* failure("invalid_request", `lm --check denied delegation into ${directory}.`);
+    }
+  });
+};
+
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
@@ -1606,6 +1655,11 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const lmCheck = makeLmDelegationCheck(yield* ProcessRunner.ProcessRunner);
+  const enforceLocalDelegateRules = makeEnforceLocalDelegateRules({
+    serverSettings,
+    projects,
+    lmCheck,
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1647,40 +1701,6 @@ const make = Effect.gen(function* () {
             "This MCP credential does not grant orchestration capabilities.",
           ),
         );
-
-  const localServeCommand = Effect.fn("OrchestratorMcpService.localServeCommand")(function* (
-    instanceId: ProviderInstanceId,
-  ): Effect.fn.Return<string, OrchestratorMcpFailure> {
-    const settings = yield* serverSettings.getSettings.pipe(
-      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-    );
-    const config = settings.providerInstances[instanceId]?.config;
-    const serveCommand = (config as { serveCommand?: unknown } | null | undefined)?.serveCommand;
-    return typeof serveCommand === "string" ? serveCommand.trim() : "";
-  });
-
-  const enforceLocalDelegateRules = Effect.fn("OrchestratorMcpService.enforceLocalDelegateRules")(
-    function* (
-      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
-    ): Effect.fn.Return<void, OrchestratorMcpFailure> {
-      const selection = parent.thread.modelSelection;
-      const isLocal =
-        (yield* localServeCommand(selection.instanceId)) !== "" ||
-        selection.options?.some(
-          (option) => option.id === LOCAL_HERETIC_OPTION_ID || option.id === LOCAL_ONLINE_OPTION_ID,
-        ) === true;
-      if (!isLocal) return;
-      if (localMode(selection).heretic) {
-        return yield* failure("invalid_request", "Heretic threads cannot delegate.");
-      }
-      const directory =
-        parent.thread.worktreePath ??
-        (yield* requireProject(parent.thread.projectId)).workspaceRoot;
-      if (!(yield* lmCheck(directory))) {
-        return yield* failure("invalid_request", `lm --check denied delegation into ${directory}.`);
-      }
-    },
-  );
 
   const loadThreadRecords = <K extends ProjectionRecordField>(
     threadId: ThreadId,

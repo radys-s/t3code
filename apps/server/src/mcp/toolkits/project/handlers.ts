@@ -38,6 +38,7 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as ProcessRunner from "../../../processRunner.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { isAutoModelSelection } from "@t3tools/shared/autoModel";
@@ -343,6 +344,14 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      if (caller !== undefined) {
+        const enforceLocalDelegateRules = OrchestrationMcp.makeEnforceLocalDelegateRules({
+          serverSettings: yield* ServerSettings.ServerSettingsService,
+          projects: yield* Project.ProjectService,
+          lmCheck: OrchestrationMcp.makeLmDelegationCheck(yield* ProcessRunner.ProcessRunner),
+        });
+        yield* enforceLocalDelegateRules({ thread: caller });
+      }
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -618,6 +627,8 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // A Local caller's modes never reach the launched thread, as with delegate_task.
+      const launchedModelSelection = OrchestrationMcp.stripLocalModeOptions(modelSelection);
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
@@ -650,7 +661,7 @@ const launchesThread = McpToolAccess.startsThreads(
         title: firstLineTitle(input.title) ?? input.title,
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),
-        modelSelection,
+        modelSelection: launchedModelSelection,
         runtimeMode: startedRuntimeMode,
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.

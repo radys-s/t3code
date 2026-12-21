@@ -1,3 +1,5 @@
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ProcessRunner from "../../../processRunner.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -55,6 +57,8 @@ const clientLaunchHarness = (input: {
   readonly overrideProviderInstances?: ProjectSettingsOverrides["providerInstances"];
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
+  /** What a stubbed `lm --check` prints for a Local caller. */
+  readonly lmCheck?: "allow" | "deny";
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
@@ -253,6 +257,19 @@ const clientLaunchHarness = (input: {
 
   const layerDependencies = Layer.mergeAll(
     layerSupport,
+    Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: () =>
+        Effect.succeed({
+          stdout: `${input.lmCheck ?? "deny"}\n`,
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(0),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        }),
+    }),
     ProviderRegistryMock.layer(input.providers ?? []),
     layerWrappedThreads,
     layerWrappedLaunch,
@@ -1120,6 +1137,77 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       const result = yield* call("t3_project_read", { projectId });
 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
+    }),
+  ),
+);
+
+it.effect("t3_thread_launch strips local options from a safe Local caller", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const lmInstance = ProviderInstanceId.make("lm");
+      const caller: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(ThreadId.make("thread:caller-local")),
+        projectId: ProjectId.make("project:client-target"),
+        providerInstanceId: lmInstance,
+        modelSelection: {
+          instanceId: lmInstance,
+          model: "lm",
+          options: [
+            { id: "localHeretic", value: false },
+            { id: "localOnline", value: true },
+          ],
+        },
+        worktreePath: "/projects/client-target",
+      };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        lmCheck: "allow",
+        callerThread: caller,
+      });
+
+      const result = yield* call("t3_thread_launch", { title: "child", projectId });
+
+      expect(launched.length).toBe(1);
+      expect(launched[0]?.modelSelection?.options).toEqual([]);
+      expect(result.at(-1)?.result).toMatchObject({
+        projectId,
+        link: expect.stringMatching(/t3-thread/),
+      });
+    }),
+  ),
+);
+
+it.effect("t3_thread_launch refuses a heretic Local caller", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const lmInstance = ProviderInstanceId.make("lm");
+      const caller: OrchestrationV2ThreadShell = {
+        ...liveThreadShell(ThreadId.make("thread:caller-heretic")),
+        projectId: ProjectId.make("project:client-target"),
+        providerInstanceId: lmInstance,
+        modelSelection: {
+          instanceId: lmInstance,
+          model: "lm",
+          options: [
+            { id: "localHeretic", value: true },
+            { id: "localOnline", value: false },
+          ],
+        },
+        worktreePath: "/projects/client-target",
+      };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: caller,
+      });
+
+      const result = yield* call("t3_thread_launch", { title: "child", projectId });
+
+      expect(launched.length).toBe(0);
+      expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
     }),
   ),
 );
