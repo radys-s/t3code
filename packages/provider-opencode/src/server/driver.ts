@@ -4,7 +4,7 @@ import {
   settingsSecretLiteral,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { OpenCodeSettings } from "../settings.ts";
+import { OpenCodeSettings, serveCommandArgv } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,7 +37,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
-import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
+import { openCode2Capabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -409,6 +409,7 @@ export const OpenCodeDriver: ProviderDriver<
       serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
+      serveCommand: serveCommandArgv(effectiveConfig.serveCommand),
       // Read at spawn, including after idle expiry. A shared server keeps its
       // setting until it exits so a toggle cannot interrupt another thread.
       disableBackgroundCompaction: Effect.gen(function* () {
@@ -430,7 +431,7 @@ export const OpenCodeDriver: ProviderDriver<
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
+      getCapabilities: () => Effect.succeed(openCode2Capabilities(openCode2Server.perProject)),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
@@ -446,8 +447,9 @@ export const OpenCodeDriver: ProviderDriver<
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.
+    // A launcher serves its own default directory, which the host's cwd may not be.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
-      connection.external ? undefined : host.paths.cwd;
+      connection.external || effectiveConfig.serveCommand.length > 0 ? undefined : host.paths.cwd;
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,

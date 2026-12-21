@@ -380,6 +380,40 @@ export interface OpenCodeSkill {
   readonly location?: string | null;
 }
 
+/**
+ * A command that runs `opencode serve` itself, such as a sandbox wrapper. It is called as
+ * `<argv> --serve PORT [PROJECT_DIR]`, binds 127.0.0.1:PORT and prints OpenCode's own output.
+ */
+export interface OpenCodeServerLauncher {
+  readonly argv: ReadonlyArray<string>;
+  /** Absent lets the launcher pick its default directory. */
+  readonly projectDirectory?: string;
+}
+
+/** A launcher may first load a local model into the GPU, which can take minutes when cold. */
+const LAUNCHER_SERVER_TIMEOUT_MS = 200_000;
+
+/** The command and arguments that start an OpenCode server on `port`. */
+export function openCodeServeCommand(input: {
+  readonly binaryPath: string;
+  readonly hostname: string;
+  readonly port: number;
+  readonly launcher?: OpenCodeServerLauncher;
+}): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  const [command, ...prefix] = input.launcher?.argv ?? [];
+  if (input.launcher === undefined || command === undefined) {
+    return {
+      command: input.binaryPath,
+      args: ["serve", `--hostname=${input.hostname}`, `--port=${input.port}`],
+    };
+  }
+  const directory = input.launcher.projectDirectory;
+  return {
+    command,
+    args: [...prefix, "--serve", String(input.port), ...(directory ? [directory] : [])],
+  };
+}
+
 export class OpenCodeRuntime extends Context.Service<
   OpenCodeRuntime,
   {
@@ -393,6 +427,7 @@ export class OpenCodeRuntime extends Context.Service<
       readonly hostname?: string;
       readonly timeoutMs?: number;
       readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntimeError>;
+      readonly launcher?: OpenCodeServerLauncher;
     }) => Effect.Effect<OpenCodeServerProcess, OpenCodeRuntimeError, Scope.Scope>;
     readonly connectToOpenCodeServer: (input: {
       readonly binaryPath: string;
@@ -690,12 +725,18 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       input.timeoutMs ??
       resolveProviderProbeTimeoutMs(
         "opencode",
-        DEFAULT_OPENCODE_SERVER_TIMEOUT_MS,
+        input.launcher ? LAUNCHER_SERVER_TIMEOUT_MS : DEFAULT_OPENCODE_SERVER_TIMEOUT_MS,
         input.environment,
       );
-    const args = ["serve", `--hostname=${hostname}`, `--port=${port}`];
+    const serve = openCodeServeCommand({
+      binaryPath: input.binaryPath,
+      hostname,
+      port,
+      ...(input.launcher ? { launcher: input.launcher } : {}),
+    });
+    const args = [...serve.args];
     const launch = yield* agentScope.wrap({
-      command: input.binaryPath,
+      command: serve.command,
       args,
       name: "opencode",
       env: input.environment,

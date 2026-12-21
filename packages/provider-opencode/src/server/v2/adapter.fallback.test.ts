@@ -226,6 +226,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
     forget: Effect.void,
     closeIdle: Effect.void,
     connections: Stream.empty,
+    perProject: false,
   });
 
   const hostLayer = TestProviderHost.layer({ cwd: "/workspace" }).pipe(

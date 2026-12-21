@@ -37,6 +37,18 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    serveCommand: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Serve command",
+        description:
+          "Runs instead of `opencode serve`, once per project, as `<command> --serve PORT PROJECT_DIR`.",
+        providerSettingsForm: {
+          placeholder: "lm -m safe --offline",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     serverPassword: SettingsSecretValue.pipe(
       secretSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
@@ -56,7 +68,11 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serveCommand", "serverPassword"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;
+
+/** The serve command's argv; quoting is not supported, so arguments cannot contain spaces. */
+export const serveCommandArgv = (serveCommand: string): ReadonlyArray<string> =>
+  serveCommand.split(/\s+/).filter((part) => part.length > 0);

@@ -35,6 +35,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   readonly serverPassword?: string;
   readonly environment?: NodeJS.ProcessEnv | Effect.Effect<NodeJS.ProcessEnv>;
   readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntime.OpenCodeRuntimeError>;
+  readonly launcher?: OpenCodeRuntime.OpenCodeServerLauncher;
 }) {
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const ownerScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
@@ -121,6 +122,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
                     : {}),
                   ...(environment ? { environment } : {}),
                   ...(input.verify ? { verify: input.verify } : {}),
+                  ...(input.launcher ? { launcher: input.launcher } : {}),
                 })
                 .pipe(Effect.provideService(Scope.Scope, serverScope)),
             ),

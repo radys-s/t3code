@@ -97,7 +97,7 @@ export const OpenCodeProviderCapabilities = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-export const OpenCode2ProviderCapabilities = {
+const OpenCode2ProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: true,
     supportsModelSwitchInSession: true,
@@ -190,3 +190,15 @@ export const OpenCode2ProviderCapabilities = {
   },
   runtimePolicy: { enforcement: "native" },
 } satisfies OrchestrationV2ProviderCapabilities;
+
+/** A server per project cannot host threads of other projects, so each thread gets a session. */
+export const openCode2Capabilities = (perProject: boolean) =>
+  perProject
+    ? {
+        ...OpenCode2ProviderCapabilities,
+        sessions: {
+          ...OpenCode2ProviderCapabilities.sessions,
+          supportsMultipleProviderThreadsPerSession: false,
+        },
+      }
+    : OpenCode2ProviderCapabilities;

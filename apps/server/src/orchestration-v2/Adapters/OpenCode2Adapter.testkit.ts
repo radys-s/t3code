@@ -284,6 +284,7 @@ export const replayServer = (
       forget: Effect.void,
       closeIdle: Effect.void,
       connections: Stream.never,
+      perProject: false,
     });
   });
 

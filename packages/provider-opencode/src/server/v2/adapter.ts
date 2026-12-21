@@ -138,7 +138,7 @@ const NativeTodoList = Schema.Struct({
 });
 const isNativeTodoList = Schema.is(NativeTodoList);
 
-import { OpenCode2ProviderCapabilities } from "../capabilities.ts";
+import { openCode2Capabilities } from "../capabilities.ts";
 
 type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonly type: T }>;
 type Tokens = EventOf<"session.step.ended">["data"]["tokens"];
@@ -859,14 +859,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const userMcpPrefixFor = (threadId: string) =>
     userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
-  const borrow = Effect.gen(function* () {
+  const borrow = Effect.fn("OpenCode2Adapter.borrow")(function* (
+    threadId: ThreadId,
+    directory: string,
+  ) {
     const lent = yield* Deferred.make<
       OpenCode2Server.OpenCode2Connection,
       OpenCodeRuntime.OpenCodeRuntimeError
     >();
+    const endpoint = (yield* mcpSessions.read(threadId))?.endpoint;
+    const mcpPort = endpoint === undefined ? undefined : Number(URL.parse(endpoint)?.port);
     yield* server
-      .withConnection((connection) =>
-        Deferred.succeed(lent, connection).pipe(Effect.andThen(Effect.never)),
+      .withConnection(
+        (connection) => Deferred.succeed(lent, connection).pipe(Effect.andThen(Effect.never)),
+        {
+          directory,
+          ...(mcpPort !== undefined && Number.isInteger(mcpPort) && mcpPort > 0 ? { mcpPort } : {}),
+        },
       )
       .pipe(
         Effect.catch((error) => Deferred.fail(lent, error)),
@@ -921,9 +930,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       cwd: input.runtimePolicy.cwd ?? host.paths.cwd,
       model: input.modelSelection.model,
       capabilities: {
-        ...OpenCode2ProviderCapabilities,
+        ...openCode2Capabilities(server.perProject),
         turns: {
-          ...OpenCode2ProviderCapabilities.turns,
+          ...openCode2Capabilities(server.perProject).turns,
           supportsNativeGoals: supportsNativeGoals(),
         },
       },
@@ -4439,7 +4448,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Release the borrow on every failure, including reconnect interruption, so spawned servers can idle-stop.
       const scope = yield* Scope.make();
       const { next, stream } = yield* Effect.gen(function* () {
-        const next = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+        const next = yield* borrow(input.threadId, session.cwd).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
         const events = next.events.pipe(Effect.provideService(Scope.Scope, scope));
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
@@ -6449,10 +6460,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     instanceId,
     driver,
     getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
+      const capabilities = openCode2Capabilities(server.perProject);
       return Effect.succeed({
-        ...OpenCode2ProviderCapabilities,
+        ...capabilities,
         turns: {
-          ...OpenCode2ProviderCapabilities.turns,
+          ...capabilities.turns,
           ...(nativeGoalSupport === undefined ? {} : { supportsNativeGoals: nativeGoalSupport }),
         },
       });
@@ -6466,7 +6478,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       function* (input) {
         const scope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-        const connection = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+        const connection = yield* borrow(
+          input.threadId,
+          input.runtimePolicy.cwd ?? host.paths.cwd,
+        ).pipe(Effect.provideService(Scope.Scope, scope));
         return yield* openSession(input, { connection, scope });
       },
       (effect, input) =>

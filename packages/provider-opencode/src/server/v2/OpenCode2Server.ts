@@ -11,6 +11,8 @@ import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
 
@@ -28,11 +30,18 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly processExit?: Effect.Effect<void>;
 }
 
+/** Only a launcher server cares: it serves one project and must be told T3's MCP port. */
+export interface OpenCode2ConnectionTarget {
+  readonly directory?: string;
+  readonly mcpPort?: number;
+}
+
 export class OpenCode2Server extends Context.Service<
   OpenCode2Server,
   {
     readonly withConnection: <A, E, R>(
       use: (connection: OpenCode2Connection) => Effect.Effect<A, E, R>,
+      target?: OpenCode2ConnectionTarget,
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
     /** Drops a configured server's verified connection, so the next use reads its version again. */
     readonly forget: Effect.Effect<void>;
@@ -40,6 +49,8 @@ export class OpenCode2Server extends Context.Service<
     readonly closeIdle: Effect.Effect<void>;
     /** Each newly verified connection; borrowing a running server publishes nothing. */
     readonly connections: Stream.Stream<OpenCode2Connection>;
+    /** True when each project directory gets its own server. */
+    readonly perProject: boolean;
   }
 >()("@t3tools/provider-opencode/server/v2/OpenCode2Server") {}
 
@@ -148,6 +159,8 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly directory: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly disableBackgroundCompaction?: Effect.Effect<boolean>;
+  /** Argv of a command that runs `opencode serve` itself; empty spawns OpenCode directly. */
+  readonly serveCommand?: ReadonlyArray<string>;
 }) {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
   const connectTo = Effect.fn("OpenCode2Server.connectTo")(function* (
@@ -187,16 +200,34 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
       }),
       closeIdle: Effect.void,
       connections,
+      perProject: false,
     });
   }
 
   const password = yield* generatePassword;
+  const spawnEnvironment = Effect.map(
+    input.disableBackgroundCompaction ?? Effect.succeed(false),
+    (disable) => serverEnvironment(input.environment, password, disable),
+  );
+  if (input.serveCommand !== undefined && input.serveCommand.length > 0) {
+    const launched = new Map<string, OpenCode2Connection>();
+    return yield* makeLaunched({
+      argv: input.serveCommand,
+      binaryPath: input.binaryPath,
+      environment: spawnEnvironment,
+      verify: (url) =>
+        connectTo(url, password, false).pipe(
+          Effect.tap((connection) => Effect.sync(() => launched.set(url, connection))),
+          Effect.flatMap(remember),
+        ),
+      connected: (url) => launched.get(url),
+      connections,
+    });
+  }
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
-      serverEnvironment(input.environment, password, disable),
-    ),
+    environment: spawnEnvironment,
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });
   return OpenCode2Server.of({
@@ -210,5 +241,67 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     forget: Effect.void,
     closeIdle: owner.closeIdle,
     connections,
+    perProject: false,
+  });
+});
+
+/**
+ * One server per project directory: a launcher such as a sandbox mounts only the project it
+ * was started in, so threads in different projects cannot share a server.
+ */
+const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input: {
+  readonly argv: ReadonlyArray<string>;
+  readonly binaryPath: string;
+  readonly environment: Effect.Effect<NodeJS.ProcessEnv>;
+  readonly verify: (url: string) => Effect.Effect<string, OpenCodeRuntime.OpenCodeRuntimeError>;
+  readonly connected: (url: string) => OpenCode2Connection | undefined;
+  readonly connections: Stream.Stream<OpenCode2Connection>;
+}) {
+  const scope = yield* Effect.scope;
+  const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+  const lock = yield* Semaphore.make(1);
+  const owners = new Map<string, OpenCodeServerOwner.OpenCodeServerOwner["Service"]>();
+  let mcpPort: number | undefined;
+  const ownerFor = (directory: string | undefined) =>
+    lock.withPermit(
+      Effect.suspend(() => {
+        const key = directory ?? "";
+        const existing = owners.get(key);
+        if (existing !== undefined) return Effect.succeed(existing);
+        return OpenCodeServerOwner.make({
+          binaryPath: input.binaryPath,
+          directory: directory ?? "",
+          environment: Effect.map(input.environment, (environment) =>
+            mcpPort === undefined ? environment : { ...environment, T3_MCP_PORT: String(mcpPort) },
+          ),
+          verify: input.verify,
+          launcher: {
+            argv: input.argv,
+            ...(directory !== undefined ? { projectDirectory: directory } : {}),
+          },
+        }).pipe(
+          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+          Scope.provide(scope),
+          Effect.tap((owner) => Effect.sync(() => owners.set(key, owner))),
+        );
+      }),
+    );
+  return OpenCode2Server.of({
+    withConnection: Effect.fn("OpenCode2Server.withConnection")(function* (use, target) {
+      if (target?.mcpPort !== undefined) mcpPort = target.mcpPort;
+      const owner = yield* ownerFor(target?.directory);
+      return yield* owner.withServer((server) => {
+        const connection = input.connected(server.url);
+        return connection === undefined
+          ? Effect.die(new Error("OpenCode 2 server was lent before verification."))
+          : use({ ...connection, processExit: server.exitCode.pipe(Effect.asVoid) });
+      });
+    }),
+    forget: Effect.void,
+    closeIdle: Effect.suspend(() =>
+      Effect.forEach(owners.values(), (owner) => owner.closeIdle, { discard: true }),
+    ),
+    connections: input.connections,
+    perProject: true,
   });
 });
