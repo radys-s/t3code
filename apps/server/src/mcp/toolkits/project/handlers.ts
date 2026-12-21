@@ -473,16 +473,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
-        // A link's launch may name its parent there, never here; a thread here is always its own
-        // launch's parent.
+        // Only a link's delegated task names a parent, and only one there. A launch from a thread
+        // here is a full top-level thread, listed in the sidebar like one the user started.
         const delegatedFrom =
-          linkOrigin !== undefined
-            ? input.delegatedFrom?.environmentId === scope.environmentId
-              ? undefined
-              : input.delegatedFrom
-            : caller === undefined
-              ? undefined
-              : { environmentId: scope.environmentId, threadId: caller.id, title: caller.title };
+          linkOrigin === undefined || input.delegatedFrom?.environmentId === scope.environmentId
+            ? undefined
+            : input.delegatedFrom;
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,

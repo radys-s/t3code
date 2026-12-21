@@ -3616,6 +3616,11 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(first.threads.length, 1);
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
+          // A thread the agent creates is a full top-level thread, not one nested under its caller.
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(child.threadId)).thread.delegatedFrom,
+            undefined,
+          );
           assert.deepEqual(yield* service.createThreads(scope, request), first);
 
           // The creation receipt exists, but this prompt has not been accepted yet.

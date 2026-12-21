@@ -447,3 +447,10 @@ together ("Third-party quota reached", resets in 150 h). Both accounts are out u
 Dec 4-5. `autoQuotaPool` now maps Antigravity to `gemini` and `third-party` (daily budgets 10
 and 6), so one quota error benches the whole shared pool and the Limits tab no longer shows a
 fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
+
+## 2026-12-21: Threads an agent launches are ordinary sidebar threads again
+
+- What: `t3_thread_launch` called from a thread here no longer stamps `delegatedFrom` with the caller. The new thread is a full top-level thread: its own row in the left sidebar, no Lineage entry under the launcher, like one the user started. `create_threads` already left `delegatedFrom` out; its test now asserts it.
+- Why: Tomáš asks agents for these threads as real project threads, and the 2026-11-21 nesting hid them under the launcher's Lineage panel. Only `delegate_task` children keep lineage: local ones through `lineage`, a linked environment's through the `delegatedFrom` its launch names there.
+- Trade-off: `LaunchedThreadNoticeReactor` no longer wakes the launcher when a new local launch finishes; threads launched before this change still nest and notify. Agents follow a launched thread with `t3_thread_read` or `t3_thread_wait`, as the tool description already says.
+- Proof: `linkOrigin.test.ts` "is stamped" failed before the fix (the launcher was the parent) and passes after; `vp run check:changed` passes.
