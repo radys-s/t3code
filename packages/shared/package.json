@@ -501,6 +501,10 @@
       "types": "./src/autoModel.ts",
       "import": "./src/autoModel.ts"
     },
+    "./localModel": {
+      "types": "./src/localModel.ts",
+      "import": "./src/localModel.ts"
+    },
     "./machineCapacity": {
       "types": "./src/machineCapacity.ts",
       "import": "./src/machineCapacity.ts"
