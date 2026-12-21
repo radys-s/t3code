@@ -55,9 +55,13 @@ export function withPinnedAutoLevels<
   return [...levels.map((model) => ({ provider: host.instanceId, model })), ...favorites];
 }
 
-/** Keep the Auto rows together at the top of Favorites. */
-export function autoLevelsFirst<T extends { readonly slug: string }>(items: ReadonlyArray<T>): T[] {
+/** Keep the Auto rows together at the top of Favorites, with Local rows right after them. */
+export function autoLevelsFirst<T extends { readonly slug: string }>(
+  items: ReadonlyArray<T>,
+  isLocal: (item: T) => boolean = () => false,
+): T[] {
   const levels = AUTO_LEVEL_MODELS.map((model) => model.slug).reverse();
   const auto = levels.flatMap((slug) => items.filter((item) => item.slug === slug));
-  return [...auto, ...items.filter((item) => !levels.includes(item.slug))];
+  const rest = items.filter((item) => !levels.includes(item.slug));
+  return [...auto, ...rest.filter(isLocal), ...rest.filter((item) => !isLocal(item))];
 }

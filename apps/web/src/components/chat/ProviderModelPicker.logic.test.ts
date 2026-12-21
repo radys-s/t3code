@@ -104,4 +104,45 @@ describe("autoLevelsFirst", () => {
       "grok-4.7",
     ]);
   });
+
+  it("places Local rows after the Auto block and before plain models", () => {
+    const items = [
+      { slug: "gpt-6-luna" },
+      { slug: "local-llama-3" },
+      { slug: "auto-low" },
+      { slug: "local-qwen-2.5" },
+      { slug: "grok-4.7" },
+      { slug: "auto-high" },
+      { slug: "auto-medium" },
+    ];
+    const isLocal = (item: { slug: string }) => item.slug.startsWith("local-");
+    expect(autoLevelsFirst(items, isLocal).map((item) => item.slug)).toEqual([
+      "auto-high",
+      "auto-medium",
+      "auto-low",
+      "local-llama-3",
+      "local-qwen-2.5",
+      "gpt-6-luna",
+      "grok-4.7",
+    ]);
+  });
+
+  it("puts Local rows first when no Auto models are present", () => {
+    const items = [{ slug: "gpt-6-luna" }, { slug: "local-llama-3" }, { slug: "grok-4.7" }];
+    const isLocal = (item: { slug: string }) => item.slug.startsWith("local-");
+    expect(autoLevelsFirst(items, isLocal).map((item) => item.slug)).toEqual([
+      "local-llama-3",
+      "gpt-6-luna",
+      "grok-4.7",
+    ]);
+  });
+
+  it("keeps plain order when no isLocal predicate is given", () => {
+    const items = [{ slug: "local-llama-3" }, { slug: "gpt-6-luna" }, { slug: "auto-low" }];
+    expect(autoLevelsFirst(items).map((item) => item.slug)).toEqual([
+      "auto-low",
+      "local-llama-3",
+      "gpt-6-luna",
+    ]);
+  });
 });

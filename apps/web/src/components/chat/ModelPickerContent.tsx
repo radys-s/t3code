@@ -9,6 +9,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import { LOCAL_HERETIC_OPTION_ID } from "@t3tools/shared/localModel";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -409,6 +410,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelOptionsByInstance,
     isProviderInstancePickerReady,
   );
+  const localModelKeys = new Set(
+    instanceEntries.flatMap((entry) =>
+      entry.models
+        .filter((model) =>
+          model.capabilities?.optionDescriptors?.some(
+            (descriptor) => descriptor.id === LOCAL_HERETIC_OPTION_ID,
+          ),
+        )
+        .map((model) => providerModelKey(entry.instanceId, model.slug)),
+    ),
+  );
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -751,7 +763,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       groupFavorites: selectedInstanceId !== "favorites",
       instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
     });
-    return selectedInstanceId === "favorites" ? autoLevelsFirst(sorted) : sorted;
+    return selectedInstanceId === "favorites"
+      ? autoLevelsFirst(sorted, (item) =>
+          localModelKeys.has(providerModelKey(item.instanceId, item.slug)),
+        )
+      : sorted;
   })();
 
   const legacySection = (() => {

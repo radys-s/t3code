@@ -11,13 +11,13 @@ export const localModelOptionDescriptors = [
   {
     id: LOCAL_HERETIC_OPTION_ID,
     label: "Heretic",
-    description: "Uncensored persona. Cannot delegate to other agents.",
+    description: "No refusals, can't delegate. Off = safe.",
     type: "boolean" as const,
   },
   {
     id: LOCAL_ONLINE_OPTION_ID,
     label: "Online",
-    description: "Network access and T3 tools inside the sandbox.",
+    description: "Internet + Gemini bridge. Off = offline.",
     type: "boolean" as const,
   },
 ];
