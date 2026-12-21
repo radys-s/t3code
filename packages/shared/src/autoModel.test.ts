@@ -1413,57 +1413,59 @@ describe("pickAutoWorker", () => {
       turns[`${instanceId}|${pool}`] ?? 0;
   const never = () => false;
 
-  it("takes the school server first and free models once it is benched", () => {
+  it("takes OpenRouter's free models first and the school server once they are benched", () => {
+    const router = "openrouter/recursive/flint-v1.1:free";
     const providers = [
-      opencodeProvider("free", [
-        "opencode/hy4-flash-free",
-        SCHOOL_WORKER_MODEL,
-        "openrouter/recursive/flint-v1.1:free",
-      ]),
+      opencodeProvider("free", ["opencode/hy4-flash-free", SCHOOL_WORKER_MODEL, router]),
     ];
     const pick = (blocked: (instanceId: string, pool: string) => boolean) =>
       pickAutoWorker({ providers, driver: "opencode", now, turnsToday: () => 0, blocked });
-    expect(pick(never)).toEqual({ instanceId: "free", model: SCHOOL_WORKER_MODEL });
-    expect(pick((_, pool) => pool === SCHOOL_WORKER_MODEL)?.model).not.toBe(SCHOOL_WORKER_MODEL);
+    expect(pick(never)).toEqual({ instanceId: "free", model: router });
+    expect(pick((_, pool) => pool === router)?.model).toBe(SCHOOL_WORKER_MODEL);
     // Its own pool: a school 429 benches only the school model, not the whole instance.
     expect(autoQuotaPool("opencode", SCHOOL_WORKER_MODEL)).toBe(SCHOOL_WORKER_MODEL);
     expect(isAutoWorkerModelAllowed("opencode", SCHOOL_WORKER_MODEL, false)).toBe(true);
   });
 
-  it("spreads running workers over school, OpenRouter and Zen", () => {
+  it("never picks a paid OpenRouter model", () => {
+    const providers = [
+      opencodeProvider("free", ["openrouter/anthropic/claude-sonnet-5.5", SCHOOL_WORKER_MODEL]),
+    ];
+    expect(
+      pickAutoWorker({ providers, driver: "opencode", now, turnsToday: () => 0, blocked: never })
+        ?.model,
+    ).toBe(SCHOOL_WORKER_MODEL);
+  });
+
+  it("fills OpenRouter up to 3 running workers, then school, then Zen", () => {
     const router = "openrouter/recursive/flint-v1.1:free";
     const zen = "opencode/mimo-v2.6-flash-free";
     const providers = [opencodeProvider("free", [zen, router, SCHOOL_WORKER_MODEL])];
-    const turns: Record<string, number> = { [`free|${SCHOOL_WORKER_MODEL}`]: 27 };
     const running: Record<string, number> = {};
     const picks: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 9; i++) {
       const pick = pickAutoWorker({
         providers,
         driver: "opencode",
         now,
-        turnsToday: turnsFrom(turns),
+        turnsToday: () => 0,
         blocked: never,
         running: (group) => running[group] ?? 0,
       });
       picks.push(pick!.model);
       running[autoWorkerGroup(pick!.model)] = (running[autoWorkerGroup(pick!.model)] ?? 0) + 1;
     }
-    expect(picks).toEqual([router, zen, SCHOOL_WORKER_MODEL, router, zen, SCHOOL_WORKER_MODEL]);
-    // With school at its parallel cap, a new pick goes elsewhere.
-    running.school = 4;
-    running.openrouter = 9;
-    running.zen = 9;
-    expect(
-      pickAutoWorker({
-        providers,
-        driver: "opencode",
-        now,
-        turnsToday: turnsFrom(turns),
-        blocked: never,
-        running: (group) => running[group] ?? 0,
-      })?.model,
-    ).not.toBe(SCHOOL_WORKER_MODEL);
+    expect(picks).toEqual([
+      router,
+      router,
+      router,
+      SCHOOL_WORKER_MODEL,
+      SCHOOL_WORKER_MODEL,
+      SCHOOL_WORKER_MODEL,
+      SCHOOL_WORKER_MODEL,
+      zen,
+      zen,
+    ]);
   });
 
   it("benches every Zen free model when Zen's free usage limit is reached", () => {

@@ -260,11 +260,13 @@ export const NO_TRAINING_FREE_MODELS: ReadonlySet<string> = new Set([
 
 /**
  * Tomáš's school GPU server (LiteLLM over an SSH tunnel, declared in the opencode instance's
- * OPENCODE_CONFIG_CONTENT). Nothing leaves school hardware and it is fast, so Auto takes it
- * first. Its LiteLLM key allows 4 parallel requests; a 429 benches only this model.
+ * OPENCODE_CONFIG_CONTENT). Auto keeps it as the overflow after OpenRouter's free models. Its
+ * LiteLLM key allows 4 parallel requests; a 429 benches only this model.
  */
 export const SCHOOL_WORKER_MODEL = "school/Qwen3.8-27B";
 const SCHOOL_WORKER_PARALLEL = 4;
+/** OpenRouter's free models share one per-minute rate limit, so more running workers overflow. */
+const OPENROUTER_WORKER_PARALLEL = 3;
 
 /** Zen's "Free usage limit reached" covers every Zen free model on the account at once. */
 export const ZEN_FREE_POOL = "zen-free";
@@ -1103,7 +1105,7 @@ export function pickAutoWorker(input: {
   readonly excludeModel?: string;
   /** A retry stays on the instance that ran the failed task. */
   readonly onlyInstanceId?: string;
-  /** Workers of this parent still running per `autoWorkerGroup`, so jobs spread over upstreams. */
+  /** Workers of this parent still running per `autoWorkerGroup`, so full upstreams overflow. */
   readonly running?: (group: string) => number;
 }): AutoWorkerPick | null {
   const requestedProvider = input.providers.find(
@@ -1142,12 +1144,14 @@ export function pickAutoWorker(input: {
           const school = model === SCHOOL_WORKER_MODEL;
           const busy = input.running?.(autoWorkerGroup(model)) ?? 0;
           const slotsFree = !school || busy < SCHOOL_WORKER_PARALLEL;
+          // OpenRouter free first, school next, Zen last; a full OpenRouter drops behind Zen.
+          const rank = openRouter ? (busy < OPENROUTER_WORKER_PARALLEL ? 0 : 3) : school ? 1 : 2;
           return {
             instanceId: provider.instanceId,
             model,
             pool,
             left,
-            priority: school ? 2 : openRouter ? 1 : 0,
+            rank,
             used,
             busy,
             slotsFree,
@@ -1163,9 +1167,7 @@ export function pickAutoWorker(input: {
         !input.blocked(c.instanceId, c.model) &&
         !(c.zen && input.blocked(c.instanceId, ZEN_FREE_POOL)),
     )
-    .sort(
-      (a, b) => a.busy - b.busy || a.used - b.used || b.priority - a.priority || b.left - a.left,
-    );
+    .sort((a, b) => a.rank - b.rank || a.busy - b.busy || a.used - b.used || b.left - a.left);
   const preferred = candidates.find(
     (c) =>
       (wantedModel === undefined || c.model === wantedModel) &&
