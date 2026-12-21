@@ -6475,7 +6475,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function (input) {
       const from = localMode(input.current);
       const to = localMode(input.target);
-      if (from.heretic !== to.heretic || from.online !== to.online) {
+      if (server.perProject && (from.heretic !== to.heretic || from.online !== to.online)) {
         return Effect.succeed({ type: "restart_session" as const });
       }
       return Effect.succeed(turnScopedSelectionTransition());

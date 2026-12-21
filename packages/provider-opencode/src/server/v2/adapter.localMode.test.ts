@@ -21,13 +21,13 @@ const baseLayer = Layer.mergeAll(
   TestProviderHost.layer({ cwd: "/workspace" }).pipe(Layer.provide(NodeServices.layer)),
 );
 
-function makeStubServer() {
+function makeStubServer(perProject: boolean) {
   return OpenCode2Server.OpenCode2Server.of({
     withConnection: (use) => use({ client: {} as never, forget: Effect.void } as never),
     forget: Effect.void,
     closeIdle: Effect.void,
     connections: Stream.empty,
-    perProject: false,
+    perProject,
   });
 }
 
@@ -44,7 +44,7 @@ function selection(
 
 const runTransition = (current: ModelSelection, target: ModelSelection) =>
   OpenCode2Adapter.make(INSTANCE).pipe(
-    Effect.provideService(OpenCode2Server.OpenCode2Server, makeStubServer()),
+    Effect.provideService(OpenCode2Server.OpenCode2Server, makeStubServer(true)),
     Effect.provide(baseLayer),
     Effect.flatMap((adapter) =>
       adapter.planSelectionTransition({ current, target, sessionCapabilities: {} as never }),
@@ -95,6 +95,29 @@ describe("planSelectionTransition local mode", () => {
           { id: "localHeretic", value: true },
           { id: "localOnline", value: true },
         ]),
+      );
+      assert.equal(result.type, "apply_on_next_turn");
+    }),
+  );
+
+  it.effect("applies on next turn when a non-launcher toggles heretic", () =>
+    Effect.gen(function* () {
+      const result = yield* OpenCode2Adapter.make(INSTANCE).pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, makeStubServer(false)),
+        Effect.provide(baseLayer),
+        Effect.flatMap((adapter) =>
+          adapter.planSelectionTransition({
+            current: selection("local/model", [
+              { id: "localHeretic", value: false },
+              { id: "localOnline", value: false },
+            ]),
+            target: selection("local/model", [
+              { id: "localHeretic", value: true },
+              { id: "localOnline", value: false },
+            ]),
+            sessionCapabilities: {} as never,
+          }),
+        ),
       );
       assert.equal(result.type, "apply_on_next_turn");
     }),
