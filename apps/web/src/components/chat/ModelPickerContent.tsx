@@ -9,7 +9,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
-import { LOCAL_HERETIC_OPTION_ID } from "@t3tools/shared/localModel";
+import { hasLocalModelOptions } from "@t3tools/shared/localModel";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -413,11 +413,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const localModelKeys = new Set(
     instanceEntries.flatMap((entry) =>
       entry.models
-        .filter((model) =>
-          model.capabilities?.optionDescriptors?.some(
-            (descriptor) => descriptor.id === LOCAL_HERETIC_OPTION_ID,
-          ),
-        )
+        .filter((model) => hasLocalModelOptions(model.capabilities?.optionDescriptors))
         .map((model) => providerModelKey(entry.instanceId, model.slug)),
     ),
   );

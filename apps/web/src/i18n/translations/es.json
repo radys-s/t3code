@@ -9690,6 +9690,8 @@
   "3f3fb47cac945d51": "Deteniendo",
   "e7bc4bcbd3a22324": "Detener la generación",
   "5274e0fdc6fa45c5": "Deteniendo…",
+  "19b01420e7bda97c": "Usa memoria de la GPU local",
+  "20c02e2c40336235": "Servidor del modelo",
   "54ecd49e45235577": "Interrumpir",
   "b81daff902d87761": "Pregunta anterior",
   "786e36352b17e2bf": "Anterior",
@@ -23836,5 +23838,6 @@
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "8c1eb1cf0caca724": "No se pudo cambiar el servidor del modelo."
 }

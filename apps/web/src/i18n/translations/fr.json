@@ -9752,6 +9752,8 @@
   "3f3fb47cac945d51": "Arrêt",
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
+  "19b01420e7bda97c": "Utilise la mémoire du GPU local",
+  "20c02e2c40336235": "Serveur du modèle",
   "54ecd49e45235577": "Interrompre",
   "b81daff902d87761": "Question précédente",
   "786e36352b17e2bf": "Précédente",
@@ -23944,5 +23946,6 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "8c1eb1cf0caca724": "Impossible de modifier le serveur du modèle."
 }

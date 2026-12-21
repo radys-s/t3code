@@ -6,14 +6,32 @@ import {
   serviceTierSpeed,
 } from "@t3tools/client-runtime/model-traits";
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import { hasLocalModelOptions } from "@t3tools/shared/localModel";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { useEnvironmentScope } from "~/state/session";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
 import {
   Menu,
   MenuPopup,
@@ -556,8 +574,104 @@ function NoEffortRow() {
   );
 }
 
+type LocalModelPowerAction = "on" | "off" | "status";
+type LocalModelPowerState = "running" | "starting" | "stopped";
+/** Runs `lm --server <action>` for a Local instance; a failure carries the launcher's message. */
+export type LocalModelPower = (
+  instanceId: string,
+  action: LocalModelPowerAction,
+) => Promise<{ readonly state: LocalModelPowerState } | { readonly error: string | null }>;
+
+/** The model server switch's RPC, or nothing when this client may not manage providers. */
+export function useLocalModelPower(environmentId: EnvironmentId): LocalModelPower | undefined {
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const callPower = useAtomCommand(serverEnvironment.localModelPower, { reportFailure: false });
+  if (!canManage) return undefined;
+  return async (instanceId, action) => {
+    const result = await callPower({
+      environmentId,
+      input: { instanceId: ProviderInstanceId.make(instanceId), action },
+    });
+    if (result._tag === "Success") return { state: result.value.state };
+    const failure = squashAtomCommandFailure(result);
+    return { error: failure instanceof Error ? failure.message : null };
+  };
+}
+
+/** Starts and stops a Local instance's model server, so its GPU memory is free when unused. */
+function LocalModelPowerSwitch(props: { power: LocalModelPower; instanceId: string }) {
+  const gt = useGT();
+  const [state, setState] = useState<LocalModelPowerState | "loading">("loading");
+  const [pending, setPending] = useState<"on" | "off" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const apply = (result: Awaited<ReturnType<LocalModelPower>>, fallback: LocalModelPowerState) => {
+    if ("state" in result) return setState(result.state);
+    setState((current) => (current === "loading" ? fallback : current));
+    setError(result.error ?? gt`Could not change the model server.`);
+  };
+
+  const readStatus = useEffectEvent((instanceId: string, isCancelled: () => boolean) => {
+    void props.power(instanceId, "status").then((result) => {
+      if (!isCancelled()) apply(result, "stopped");
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the model server's process state when the options open; the launcher has no push channel.
+  useEffect(() => {
+    let cancelled = false;
+    readStatus(props.instanceId, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [props.instanceId]);
+
+  const checked = state === "running" || state === "starting";
+  const toggle = async () => {
+    const action = checked ? "off" : "on";
+    setPending(action);
+    setError(null);
+    apply(await props.power(props.instanceId, action), "stopped");
+    setPending(null);
+  };
+  const detail =
+    pending === "on" || (pending === null && state === "starting")
+      ? gt`Starting…`
+      : pending === "off"
+        ? gt`Stopping…`
+        : gt`Uses local GPU memory`;
+
+  return (
+    <div className="px-2 py-1.5">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm">
+          <span className="text-foreground">
+            {gt({ context: "label for the local model server's power switch" })`Model server`}
+          </span>{" "}
+          <span className="text-muted-foreground text-xs">{detail}</span>
+        </span>
+        <Switch
+          size="sm"
+          checked={checked}
+          disabled={pending !== null || state === "loading"}
+          onCheckedChange={() => void toggle()}
+          aria-label={gt({
+            context: "label for the local model server's power switch",
+          })`Model server`}
+        />
+      </div>
+      {error ? (
+        <p role="alert" className="text-destructive mt-1 text-xs">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The model picker's effort column: the selected model's levels and its other options. */
-export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | null }) {
+export function ComposerEffortColumn(props: {
+  traits: TraitsSelectionInput | null;
+  localModelPower?: LocalModelPower | undefined;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const picker = use(DockedPickerContext);
@@ -567,6 +681,12 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
   const controls =
     props.traits && visibility
       ? columnControls(visibility.selectDescriptors, visibility.booleanDescriptors)
+      : null;
+  const selectedModel = props.traits?.models.find((model) => model.slug === props.traits?.model);
+  const localInstanceId =
+    props.traits?.instanceId !== undefined &&
+    hasLocalModelOptions(selectedModel?.capabilities?.optionDescriptors)
+      ? props.traits.instanceId
       : null;
   return (
     <>
@@ -592,6 +712,9 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
         // Capture, so Up and Down on an option row move rows instead of opening its menu.
         onKeyDownCapture={moveBetweenRows}
       >
+        {localInstanceId !== null && props.localModelPower ? (
+          <LocalModelPowerSwitch power={props.localModelPower} instanceId={localInstanceId} />
+        ) : null}
         {props.traits ? <EffortLevels traits={props.traits} /> : <NoEffortRow />}
       </div>
     </>

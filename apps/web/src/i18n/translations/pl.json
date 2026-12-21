@@ -10684,6 +10684,8 @@
   "3f3fb47cac945d51": "Zatrzymywanie",
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
+  "19b01420e7bda97c": "Używa pamięci lokalnego GPU",
+  "20c02e2c40336235": "Serwer modelu",
   "54ecd49e45235577": "Przerwij",
   "b81daff902d87761": "Poprzednie pytanie",
   "786e36352b17e2bf": "Poprzednie",
@@ -25531,5 +25533,6 @@
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "8c1eb1cf0caca724": "Nie udało się przełączyć serwera modelu."
 }

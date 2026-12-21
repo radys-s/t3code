@@ -22,6 +22,17 @@ export const localModelOptionDescriptors = [
   },
 ];
 
+/**
+ * A model belongs to a Local instance when it carries `lm`'s switches: the server adds them to
+ * every model of an instance whose serve command is the launcher, so this reads a model's
+ * descriptors wherever the picker or the options column already has them.
+ */
+export function hasLocalModelOptions(
+  descriptors: ReadonlyArray<{ readonly id: string }> | null | undefined,
+): boolean {
+  return descriptors?.some((descriptor) => descriptor.id === LOCAL_HERETIC_OPTION_ID) ?? false;
+}
+
 function booleanOption(selection: ModelSelection | undefined, id: string): boolean {
   return selection?.options?.find((option) => option.id === id)?.value === true;
 }

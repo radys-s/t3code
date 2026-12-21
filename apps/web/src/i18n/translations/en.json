@@ -9547,6 +9547,8 @@
   "3f3fb47cac945d51": "Stopping",
   "e7bc4bcbd3a22324": "Stop generation",
   "5274e0fdc6fa45c5": "Stopping…",
+  "19b01420e7bda97c": "Uses local GPU memory",
+  "20c02e2c40336235": "Model server",
   "54ecd49e45235577": "Interrupt",
   "b81daff902d87761": "Previous question",
   "786e36352b17e2bf": "Previous",
@@ -23534,5 +23536,6 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "8c1eb1cf0caca724": "Could not change the model server."
 }

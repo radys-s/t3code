@@ -9776,6 +9776,8 @@
   "3f3fb47cac945d51": "Wird gestoppt",
   "e7bc4bcbd3a22324": "Generierung stoppen",
   "5274e0fdc6fa45c5": "Wird gestoppt…",
+  "19b01420e7bda97c": "Nutzt lokalen GPU-Speicher",
+  "20c02e2c40336235": "Modellserver",
   "54ecd49e45235577": "Unterbrechen",
   "b81daff902d87761": "Vorherige Frage",
   "786e36352b17e2bf": "Zurück",
@@ -23899,5 +23901,6 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "8c1eb1cf0caca724": "Der Modellserver konnte nicht umgeschaltet werden."
 }
