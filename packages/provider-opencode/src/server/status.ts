@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { createModelCapabilities, DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
+import { localModelOptionDescriptors } from "@t3tools/shared/localModel";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
@@ -270,6 +271,21 @@ const DEFAULT_OPENCODE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabi
   ],
 });
 
+const isLauncherMode = (settings: Pick<OpenCodeSettings, "serveCommand">): boolean =>
+  settings.serveCommand.trim().length > 0;
+
+const withLocalModelOptions = (capabilities: ModelCapabilities): ModelCapabilities =>
+  createModelCapabilities({
+    optionDescriptors: [...(capabilities.optionDescriptors ?? []), ...localModelOptionDescriptors],
+  });
+
+const defaultOpenCode2ModelCapabilities = (
+  settings: Pick<OpenCodeSettings, "serveCommand">,
+): ModelCapabilities =>
+  isLauncherMode(settings)
+    ? withLocalModelOptions(DEFAULT_OPENCODE_MODEL_CAPABILITIES)
+    : DEFAULT_OPENCODE_MODEL_CAPABILITIES;
+
 function openCodeCapabilitiesForModel(input: {
   readonly providerID: string;
   readonly model: ProviderListResponse["all"][number]["models"][string];
@@ -487,7 +503,7 @@ export const makePendingOpenCodeProvider = Effect.fn(
   const models = providerModelsFromSettings(
     [],
     openCodeSettings.customModels,
-    DEFAULT_OPENCODE_MODEL_CAPABILITIES,
+    defaultOpenCode2ModelCapabilities(openCodeSettings),
   );
 
   if (!openCodeSettings.enabled) {
@@ -794,7 +810,7 @@ const openCode2ReadyMessage = (version: string, count: number) =>
 /** A catalog read after the check reports the same health the check would have. */
 export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "serveCommand">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ServerProvider =>
   snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled"
@@ -907,19 +923,21 @@ const OPENCODE_2_PRESENTATION = {
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
 } as const;
 
-function openCode2ModelCapabilities(model: OpenCode2Model): ModelCapabilities {
-  return createModelCapabilities({
+function openCode2ModelCapabilities(model: OpenCode2Model, local: boolean): ModelCapabilities {
+  const capabilities = createModelCapabilities({
     optionDescriptors: openCodeVariantDescriptors(
       model.providerID,
       model.variants.map((variant) => variant.id),
     ),
   });
+  return local ? withLocalModelOptions(capabilities) : capabilities;
 }
 
 export function openCode2ProviderModels(
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "serveCommand">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ReadonlyArray<ServerProviderModel> {
+  const local = isLauncherMode(settings);
   return providerModelsFromSettings(
     markOpenCodeLegacy(
       catalog.map((model) => {
@@ -930,14 +948,14 @@ export function openCode2ProviderModels(
             name: model.name,
             ...(subProvider ? { subProvider } : {}),
             isCustom: false,
-            capabilities: openCode2ModelCapabilities(model),
+            capabilities: openCode2ModelCapabilities(model, local),
           },
           release: model,
         };
       }),
     ).toSorted((left, right) => left.name.localeCompare(right.name)),
     settings.customModels,
-    DEFAULT_OPENCODE_MODEL_CAPABILITIES,
+    defaultOpenCode2ModelCapabilities(settings),
   );
 }
 
@@ -969,7 +987,7 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
       models: providerModelsFromSettings(
         [],
         settings.customModels,
-        DEFAULT_OPENCODE_MODEL_CAPABILITIES,
+        defaultOpenCode2ModelCapabilities(settings),
       ),
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe: probe("error", "OpenCode could not load its model list."),

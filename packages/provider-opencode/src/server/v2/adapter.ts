@@ -84,6 +84,7 @@ import {
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
+import { localMode } from "@t3tools/shared/localModel";
 import { causeErrorTag } from "@t3tools/shared/observability";
 
 import {
@@ -862,6 +863,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const borrow = Effect.fn("OpenCode2Adapter.borrow")(function* (
     threadId: ThreadId,
     directory: string,
+    selection: ModelSelection | undefined,
   ) {
     const lent = yield* Deferred.make<
       OpenCode2Server.OpenCode2Connection,
@@ -874,6 +876,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (connection) => Deferred.succeed(lent, connection).pipe(Effect.andThen(Effect.never)),
         {
           directory,
+          localMode: localMode(selection),
           ...(mcpPort !== undefined && Number.isInteger(mcpPort) && mcpPort > 0 ? { mcpPort } : {}),
         },
       )
@@ -4448,7 +4451,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Release the borrow on every failure, including reconnect interruption, so spawned servers can idle-stop.
       const scope = yield* Scope.make();
       const { next, stream } = yield* Effect.gen(function* () {
-        const next = yield* borrow(input.threadId, session.cwd).pipe(
+        const next = yield* borrow(input.threadId, session.cwd, input.modelSelection).pipe(
           Effect.provideService(Scope.Scope, scope),
         );
         const events = next.events.pipe(Effect.provideService(Scope.Scope, scope));
@@ -6481,6 +6484,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const connection = yield* borrow(
           input.threadId,
           input.runtimePolicy.cwd ?? host.paths.cwd,
+          input.modelSelection,
         ).pipe(Effect.provideService(Scope.Scope, scope));
         return yield* openSession(input, { connection, scope });
       },

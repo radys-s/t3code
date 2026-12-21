@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 // One OpenCode 2 process serves all directories; share it across instance threads.
 import type { OpenCodeClient } from "@opencode/client/effect";
+import { localLauncherArgs, type LocalMode } from "@t3tools/shared/localModel";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -34,6 +35,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
 export interface OpenCode2ConnectionTarget {
   readonly directory?: string;
   readonly mcpPort?: number;
+  /** The Local switches the turn runs with; a launcher starts one server per mode. */
+  readonly localMode?: LocalMode;
 }
 
 export class OpenCode2Server extends Context.Service<
@@ -246,8 +249,8 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
 });
 
 /**
- * One server per project directory: a launcher such as a sandbox mounts only the project it
- * was started in, so threads in different projects cannot share a server.
+ * One server per project directory and Local mode: a launcher such as a sandbox mounts only the
+ * project it was started in, and its mode switches are fixed when it starts.
  */
 const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input: {
   readonly argv: ReadonlyArray<string>;
@@ -262,10 +265,10 @@ const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input:
   const lock = yield* Semaphore.make(1);
   const owners = new Map<string, OpenCodeServerOwner.OpenCodeServerOwner["Service"]>();
   let mcpPort: number | undefined;
-  const ownerFor = (directory: string | undefined) =>
+  const ownerFor = (directory: string | undefined, mode: LocalMode) =>
     lock.withPermit(
       Effect.suspend(() => {
-        const key = directory ?? "";
+        const key = `${directory ?? ""}\u0000${mode.heretic ? "heretic" : "safe"}\u0000${mode.online ? "online" : "offline"}`;
         const existing = owners.get(key);
         if (existing !== undefined) return Effect.succeed(existing);
         return OpenCodeServerOwner.make({
@@ -276,7 +279,7 @@ const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input:
           ),
           verify: input.verify,
           launcher: {
-            argv: input.argv,
+            argv: [...input.argv, ...localLauncherArgs(mode)],
             ...(directory !== undefined ? { projectDirectory: directory } : {}),
           },
         }).pipe(
@@ -289,7 +292,10 @@ const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input:
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function* (use, target) {
       if (target?.mcpPort !== undefined) mcpPort = target.mcpPort;
-      const owner = yield* ownerFor(target?.directory);
+      const owner = yield* ownerFor(
+        target?.directory,
+        target?.localMode ?? { heretic: false, online: false },
+      );
       return yield* owner.withServer((server) => {
         const connection = input.connected(server.url);
         return connection === undefined

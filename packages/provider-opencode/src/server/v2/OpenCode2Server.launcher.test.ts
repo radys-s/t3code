@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import type { LocalMode } from "@t3tools/shared/localModel";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import { describe, expect } from "vite-plus/test";
@@ -65,7 +66,7 @@ const withLaunchedServer = <A, E>(
           serverPassword: "",
           directory: "/host-cwd",
           environment: {},
-          serveCommand: serveCommandArgv("lm -m safe  --offline"),
+          serveCommand: serveCommandArgv("lm"),
         });
         return yield* use(server, starts);
       }),
@@ -97,6 +98,26 @@ describe("OpenCode2Server with a serve command", () => {
           { argv: ["lm", "-m", "safe", "--offline"], projectDirectory: "/projects/b" },
         ]);
         expect(launched.map((start) => start.environment?.T3_MCP_PORT)).toEqual(["3773", "3773"]);
+      }),
+    ),
+  );
+
+  it.effect("passes the turn's Local mode to the launcher and keys servers by it", () =>
+    withLaunchedServer((server, starts) =>
+      Effect.gen(function* () {
+        const urlIn = (localMode?: LocalMode) =>
+          server.withConnection((connection) => Effect.succeed(connection.url), {
+            directory: "/projects/a",
+            ...(localMode === undefined ? {} : { localMode }),
+          });
+        const safeOffline = yield* urlIn();
+        const hereticOnline = yield* urlIn({ heretic: true, online: true });
+        expect(hereticOnline).not.toBe(safeOffline);
+        const launched = yield* Ref.get(starts);
+        expect(launched.map((start) => start.launcher?.argv)).toEqual([
+          ["lm", "-m", "safe", "--offline"],
+          ["lm", "-m", "heretic"],
+        ]);
       }),
     ),
   );
@@ -136,5 +157,19 @@ describe("openCodeServeCommand", () => {
         launcher: { argv: ["lm", "-m", "heretic"], projectDirectory: "/projects/a" },
       }),
     ).toEqual({ command: "lm", args: ["-m", "heretic", "--serve", "41234", "/projects/a"] });
+  });
+
+  it("keeps the Local flags before --serve", () => {
+    expect(
+      OpenCodeRuntime.openCodeServeCommand({
+        binaryPath: "opencode",
+        hostname: "127.0.0.1",
+        port: 41234,
+        launcher: { argv: ["lm", "-m", "safe", "--offline"], projectDirectory: "/projects/a" },
+      }),
+    ).toEqual({
+      command: "lm",
+      args: ["-m", "safe", "--offline", "--serve", "41234", "/projects/a"],
+    });
   });
 });
