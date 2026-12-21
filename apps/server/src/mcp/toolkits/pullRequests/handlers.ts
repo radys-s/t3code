@@ -72,6 +72,7 @@ import {
   alreadyEndedWatchNext,
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
   CHILD_PULL_REQUEST_REPORT_NEXT,
+  PULL_REQUEST_PANEL_NEXT,
 } from "./tools.ts";
 
 const ReadCursor = Schema.Union([
@@ -810,30 +811,27 @@ const make = Effect.gen(function* () {
         const next =
           thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {};
+            : { next: PULL_REQUEST_PANEL_NEXT };
         const project = yield* projectOf(thread, PullRequestLinkFailedError);
         const target = yield* resolveTarget(input, project);
         const existing = threadPullRequestsOf(thread).find((link) =>
           threadPullRequestKeysEqual(link, target),
         );
-        if (existing && existing.source !== "stack-dismissed")
-          return { ...target, alreadyLinked: true, ...next };
-        const alreadyLinked = yield* engine
-          .dispatch({
-            type: "thread.pull-request.link",
-            commandId: yield* commandId("mcp-pr-link", thread.id),
-            threadId: thread.id,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            url: target.url,
-            source: "agent",
-          })
-          .pipe(
-            Effect.as(false),
-
-            Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)),
-          );
+        // A repeat link still dispatches: it marks the request as handed over again.
+        const alreadyLinked = existing !== undefined && existing.source !== "stack-dismissed";
+        const dispatch = engine.dispatch({
+          type: "thread.pull-request.link",
+          commandId: yield* commandId("mcp-pr-link", thread.id),
+          threadId: thread.id,
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
+          source: "agent",
+        });
+        yield* alreadyLinked
+          ? dispatch.pipe(Effect.ignoreCause)
+          : dispatch.pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
         return { ...target, alreadyLinked, ...next };
       }),
     ),
@@ -855,7 +853,7 @@ const make = Effect.gen(function* () {
           );
         const fresh = targets.filter((target) => !isLinked(target));
         const alreadyLinked = targets.filter(isLinked);
-        yield* Effect.forEach(fresh, (target) =>
+        yield* Effect.forEach(targets, (target) =>
           Effect.gen(function* () {
             yield* engine.dispatch({
               type: "thread.pull-request.link",
@@ -882,7 +880,7 @@ const make = Effect.gen(function* () {
           ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+            : { next: PULL_REQUEST_PANEL_NEXT }),
         };
       }),
     ),
@@ -1233,7 +1231,7 @@ const make = Effect.gen(function* () {
           ...(hooksSkipped ? { note: PUSH_HOOKS_SKIPPED } : {}),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+            : { next: PULL_REQUEST_PANEL_NEXT }),
         };
       }),
     ),

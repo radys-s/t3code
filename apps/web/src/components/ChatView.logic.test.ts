@@ -1778,6 +1778,12 @@ describe("newlyLinkedPullRequest", () => {
     expect(newlyLinkedPullRequest(null, [second, first])).toBe(second);
   });
 
+  it("returns a pull request an agent handed over again", () => {
+    const previous = threadPullRequestsKey([first, second]);
+    const again = { ...first, presentedAt: "2026-12-21T12:00:00.000Z" };
+    expect(newlyLinkedPullRequest(previous, [again, second])).toBe(again);
+  });
+
   it("ignores repository case and link order", () => {
     const previous = threadPullRequestsKey([link(15, first.linkedAt, "Radys-S/App"), second]);
     expect(newlyLinkedPullRequest(previous, [second, first])).toBeNull();

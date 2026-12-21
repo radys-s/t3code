@@ -181,10 +181,14 @@ export function shouldOpenProactivePullRequest(
   return targetKey !== null && targetKey !== previousTargetKey;
 }
 
-type ThreadPullRequestKeyFields = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
+type ThreadPullRequestKeyFields = Pick<ThreadPullRequestLink, "host" | "repository" | "number"> &
+  Partial<Pick<ThreadPullRequestLink, "linkedAt" | "presentedAt">>;
+
+/** When the request was last handed to the user: its first link, or an agent's re-link. */
+const presentedAtOf = (link: ThreadPullRequestKeyFields) => link.presentedAt ?? link.linkedAt ?? "";
 
 const threadPullRequestKeyEntry = (link: ThreadPullRequestKeyFields) =>
-  JSON.stringify([link.host, link.repository.toLowerCase(), link.number]);
+  JSON.stringify([link.host, link.repository.toLowerCase(), link.number, presentedAtOf(link)]);
 
 /** The proactive-panel key of a thread's linked pull requests; order does not matter. */
 export function threadPullRequestsKey(links: ReadonlyArray<ThreadPullRequestKeyFields>): string {
@@ -215,7 +219,8 @@ export function newlyLinkedPullRequest<
   let newest: Link | null = null;
   for (const link of links) {
     if (previous.has(threadPullRequestKeyEntry(link))) continue;
-    if (newest === null || Date.parse(link.linkedAt) > Date.parse(newest.linkedAt)) newest = link;
+    if (newest === null || Date.parse(presentedAtOf(link)) > Date.parse(presentedAtOf(newest)))
+      newest = link;
   }
   return newest;
 }

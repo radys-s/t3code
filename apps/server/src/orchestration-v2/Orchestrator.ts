@@ -5295,7 +5295,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               existing?.source === "stack-dismissed" &&
               command.source !== "stack" &&
               command.source !== "stack-dismissed";
-            if (existing && !undismisses) return thread;
+            if (existing && !undismisses) {
+              // Only an agent handing the request over again reopens it; sync and stacks do not.
+              if (command.source !== "agent") return thread;
+              pullRequests = links.map((entry) =>
+                entry === existing ? { ...entry, presentedAt: DateTime.formatIso(now) } : entry,
+              );
+              return { ...thread, pullRequests, updatedAt: now };
+            }
             const link = existing
               ? {
                   ...existing,

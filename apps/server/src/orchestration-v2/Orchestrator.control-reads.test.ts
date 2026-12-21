@@ -1210,6 +1210,48 @@ it.effect("settles only the stopped run's background work, once", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("marks a pull request an agent links again, but not one sync links again", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:relink-pr");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-relink-pr"),
+      threadId,
+      projectId: ProjectId.make("project:relink-pr"),
+      title: "Re-linked PR",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feature/relink-pr",
+      worktreePath: "/repo-worktree",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const link = (id: string, source: "agent" | "created" | "stack") =>
+      orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make(id),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 7,
+        url: "https://github.com/pingdotgg/t3code/pull/7",
+        source,
+      });
+    const presentedAt = projections
+      .getThreadProjection(threadId)
+      .pipe(Effect.map((projection) => projection.thread.pullRequests?.[0]?.presentedAt));
+
+    yield* link("relink-created", "created");
+    yield* link("relink-stack", "stack");
+    assert.strictEqual(yield* presentedAt, undefined);
+    yield* link("relink-agent", "agent");
+    assert.isString(yield* presentedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps delegated child pull-request links independent of the parent", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

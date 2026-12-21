@@ -210,6 +210,9 @@ const PullRequestIdentity = {
 export const CHILD_PULL_REQUEST_REPORT_NEXT =
   "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>.";
 
+export const PULL_REQUEST_PANEL_NEXT =
+  "T3 opens this pull request in the user's Pull request panel by itself. Do not tell the user to open it, press a key or click anything.";
+
 export const LinkPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   alreadyLinked: Schema.Boolean,

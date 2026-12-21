@@ -138,6 +138,8 @@ export const ThreadPullRequestLink = Schema.Struct({
   repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
   source: ThreadPullRequestLinkSource,
   linkedAt: IsoDateTime,
+  /** When an agent last handed this already-linked request over again; clients reopen it. */
+  presentedAt: Schema.optional(IsoDateTime),
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),
   stack: Schema.NullOr(ThreadPullRequestStack),
   watch: Schema.optional(ThreadPullRequestWatch),
