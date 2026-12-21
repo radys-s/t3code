@@ -18,6 +18,8 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   resolveProactiveTurnDiffAction,
+  newlyLinkedPullRequest,
+  threadPullRequestsKey,
 } from "./ChatView.logic";
 import {
   isThreadEnvironmentLocked,
@@ -1750,5 +1752,44 @@ describe("resolveThreadErrorBanner", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
+  });
+});
+
+describe("newlyLinkedPullRequest", () => {
+  const link = (number: number, linkedAt: string, repository = "radys-s/app") => ({
+    host: "github.com",
+    repository,
+    number,
+    linkedAt,
+  });
+  const first = link(15, "2026-12-20T10:00:00.000Z");
+  const second = link(16, "2026-12-20T11:00:00.000Z");
+  const third = link(19, "2026-12-21T09:00:00.000Z");
+
+  it("returns the pull request an agent just linked next to older ones", () => {
+    const previous = threadPullRequestsKey([first, second]);
+    expect(newlyLinkedPullRequest(previous, [first, second, third])).toBe(third);
+  });
+
+  it("picks the newest when several arrive at once", () => {
+    expect(newlyLinkedPullRequest(threadPullRequestsKey([first]), [third, first, second])).toBe(
+      third,
+    );
+    expect(newlyLinkedPullRequest(null, [second, first])).toBe(second);
+  });
+
+  it("ignores repository case and link order", () => {
+    const previous = threadPullRequestsKey([link(15, first.linkedAt, "Radys-S/App"), second]);
+    expect(newlyLinkedPullRequest(previous, [second, first])).toBeNull();
+  });
+
+  it("stays null on first sight of a thread and on keys of another shape", () => {
+    expect(newlyLinkedPullRequest(undefined, [first, second])).toBeNull();
+    expect(newlyLinkedPullRequest('["project-1","radys-s/app",15]', [first, second])).toBeNull();
+    expect(newlyLinkedPullRequest("not json", [first])).toBeNull();
+  });
+
+  it("returns null after an unlink", () => {
+    expect(newlyLinkedPullRequest(threadPullRequestsKey([first, second]), [first])).toBeNull();
   });
 });

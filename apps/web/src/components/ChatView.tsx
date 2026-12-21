@@ -52,7 +52,11 @@ import {
   resolveThreadErrorBanner,
 } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
-import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+import {
+  recallCheckoutIsRepo,
+  rememberCheckoutIsRepo,
+  threadPullRequestsKey,
+} from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -2166,9 +2170,7 @@ export default function ChatView(props: ChatViewProps) {
     gitStatus: gitStatusQuery.data ?? null,
   });
   const proactivePullRequestsKey = pullRequestsSurfaceAvailable
-    ? JSON.stringify(
-        visiblePullRequests.map((link) => [link.host, link.repository, link.number]).sort(),
-      )
+    ? threadPullRequestsKey(visiblePullRequests)
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
@@ -2187,7 +2189,7 @@ export default function ChatView(props: ChatViewProps) {
     pullRequestsCapabilityKnown,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
-    visiblePullRequestCount,
+    visiblePullRequests,
     onDiffPanelOpen,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
