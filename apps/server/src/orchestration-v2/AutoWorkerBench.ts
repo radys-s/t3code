@@ -5,7 +5,12 @@ import {
   type RunId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { AUTO_WORKER_DRIVERS, autoBenchPool, autoWorkerBenchPool } from "@t3tools/shared/autoModel";
+import {
+  AUTO_WORKER_DRIVERS,
+  ZEN_FREE_POOL,
+  autoBenchPool,
+  autoWorkerBenchPool,
+} from "@t3tools/shared/autoModel";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 /** Failures that mean "this account has no room right now", besides the usage_limit class. */
@@ -24,6 +29,8 @@ const UNROUTABLE_MODEL_ERROR =
 const UNROUTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** A limit without a reported reset benches the instance this long. */
 const LIMIT_COOLDOWN_MS = 30 * 60_000;
+/** Zen's free allowance is daily and its limit error names no reset. */
+const ZEN_FREE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** No capacity is usually short-lived. */
 const CAPACITY_COOLDOWN_MS = 5 * 60_000;
 /** A reported reset further out than this is treated as this. */
@@ -63,22 +70,17 @@ export function workerBench(input: {
     };
   }
   const resetMs = failure.resetAt ? Date.parse(failure.resetAt) : Number.NaN;
+  // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
+  const pool =
+    failure.errorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
+      ? autoBenchPool(provider, model, nowMs, Number.isFinite(resetMs) ? resetMs : undefined, error)
+      : autoWorkerBenchPool(provider.driver, model, error);
   return {
     untilMs:
       Number.isFinite(resetMs) && resetMs > nowMs
         ? Math.min(resetMs, nowMs + MAX_COOLDOWN_MS)
-        : nowMs + LIMIT_COOLDOWN_MS,
-    // Without a spent window this is a rate limit, which is no reason to move the orchestrators.
-    pool:
-      failure.errorClass !== "usage_limit" || exhaustedUsageWindow(provider, nowMs, model)
-        ? autoBenchPool(
-            provider,
-            model,
-            nowMs,
-            Number.isFinite(resetMs) ? resetMs : undefined,
-            error,
-          )
-        : autoWorkerBenchPool(provider.driver, model, error),
+        : nowMs + (pool === ZEN_FREE_POOL ? ZEN_FREE_COOLDOWN_MS : LIMIT_COOLDOWN_MS),
+    pool,
   };
 }
 
