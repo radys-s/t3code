@@ -836,6 +836,38 @@ export function maxEffortOptions(provider: ServerProvider | undefined, model: st
   return undefined;
 }
 
+/**
+ * The options a picked worker runs with: the caller's own where this model takes them, and in a
+ * swarm the model's highest effort unless the caller named one. Undefined leaves them inherited.
+ */
+export function autoWorkerOptions(input: {
+  readonly provider: ServerProvider | undefined;
+  readonly model: string;
+  readonly requestedModel: string | undefined;
+  readonly requested: ModelSelection["options"] | undefined;
+  readonly swarm: boolean;
+}): ModelSelection["options"] | undefined {
+  const { provider, model, requested } = input;
+  const descriptors =
+    provider?.models.find((entry) => entry.slug === model)?.capabilities?.optionDescriptors ?? [];
+  // Options chosen for another model apply only where this one offers the same choice.
+  const kept =
+    requested === undefined || model === input.requestedModel
+      ? requested
+      : requested.filter((option) => {
+          const descriptor = descriptors.find((entry) => entry.id === option.id);
+          return (
+            descriptor !== undefined &&
+            (descriptor.type !== "select" ||
+              descriptor.options.some((choice) => choice.id === option.value))
+          );
+        });
+  const effortIds = EFFORT_OPTION_IDS[provider?.driver ?? ""] ?? [];
+  const named = kept?.some((option) => effortIds.includes(option.id)) ?? false;
+  const max = input.swarm && !named ? maxEffortOptions(provider, model) : undefined;
+  return max === undefined ? kept : [...(kept ?? []), ...max];
+}
+
 function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
   const ids = EFFORT_OPTION_IDS[candidate.driver] ?? [];
   const descriptors =
