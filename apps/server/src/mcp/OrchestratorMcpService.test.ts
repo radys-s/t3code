@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
+import { ZEN_FREE_POOL } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -67,7 +68,11 @@ import {
   OrchestratorProjectionError,
   OrchestratorThreadAboveModeLimitError,
 } from "../orchestration-v2/Orchestrator.ts";
-import { clearAutoCooldowns, recordAutoTurn } from "../orchestration-v2/AutoCooldown.ts";
+import {
+  clearAutoCooldowns,
+  markAutoCooldown,
+  recordAutoTurn,
+} from "../orchestration-v2/AutoCooldown.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -3870,6 +3875,106 @@ describe("OrchestratorMcpService provider resolution", () => {
           [freeModels[0]!.slug, freeModels[0]!.slug, "gemini-4-hydrogen"],
         );
       }),
+  );
+
+  it.effect("a manual chat's OpenCode target without a model goes through the worker picker", () =>
+    Effect.gen(function* () {
+      const localId = ProviderInstanceId.make("local");
+      const opencodeId = ProviderInstanceId.make("opencode");
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const zen = "opencode/deepseek-v4.1-flash-free";
+      const router = "openrouter/recursive/flint-v1.1:free";
+      const dispatched: Array<{
+        readonly modelSelection?: { readonly instanceId: string; readonly model: string };
+      }> = [];
+      const delegate = (target: OrchestratorMcpTarget) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Write the tests.",
+              target,
+              mode: "async",
+              clientRequestId: `delegate-manual-opencode-${dispatched.length}`,
+            })
+            .pipe(Effect.exit);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorService.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: () =>
+                      Effect.succeed(
+                        parentProjection([], {
+                          instanceId: antigravityId,
+                          model: "gemini-4-hydrogen",
+                        }),
+                      ),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                    dispatch: (command: unknown) => {
+                      dispatched.push(command as (typeof dispatched)[number]);
+                      return Effect.die("stop after dispatch");
+                    },
+                  }),
+                  ServerSettings.layerTest(),
+                  providerRegistryLayer([
+                    providerSnapshot({
+                      instanceId: localId,
+                      driver: ProviderDriverKind.make("opencode"),
+                      model: "ollama/coder",
+                    }),
+                    {
+                      ...providerSnapshot({
+                        instanceId: opencodeId,
+                        driver: ProviderDriverKind.make("opencode"),
+                      }),
+                      models: [zen, router].map((slug) => ({
+                        slug,
+                        name: slug,
+                        isCustom: false,
+                        capabilities: null,
+                      })),
+                    },
+                    providerSnapshot({
+                      instanceId: antigravityId,
+                      driver: ProviderDriverKind.make("antigravity"),
+                      model: "gemini-4-hydrogen",
+                    }),
+                  ]),
+                  adapterRegistryLayer([localId, opencodeId, antigravityId]),
+                  Layer.mock(ProjectService.ProjectService)({
+                    getById: () => Effect.succeedNone,
+                  }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      clearAutoCooldowns();
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      markAutoCooldown(opencodeId, now + 60 * 60_000, ZEN_FREE_POOL);
+      yield* delegate({ providerInstanceId: opencodeId });
+      yield* delegate({ driverKind: ProviderDriverKind.make("opencode") });
+      clearAutoCooldowns();
+      assert.deepEqual(
+        dispatched.map((command) => [
+          command.modelSelection?.instanceId,
+          command.modelSelection?.model,
+        ]),
+        [
+          [opencodeId, router],
+          [opencodeId, router],
+        ],
+      );
+    }),
   );
 
   it.effect("an Auto thread re-probes a worker whose last check failed after a ready one", () =>
