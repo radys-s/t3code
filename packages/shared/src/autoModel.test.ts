@@ -2049,6 +2049,8 @@ describe("Auto switches", () => {
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-astra", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-6", true)).toBe(false);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-6", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-fable-5-2", true)).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking", true)).toBe(
       true,
@@ -2087,6 +2089,15 @@ describe("Auto switches", () => {
     expect(pick([login("a", 10, 30)], "claude-opus-5-5")).toBe("a");
     expect(pick([login("a", 10, 60)], "claude-opus-5-5")).toBeUndefined();
     expect(pick([login("a", 10, 60)], sonnet)).toBe("a");
+    // Opus 5.6 follows the same pace rule, and only a login that lists it can run it.
+    const with56 = (provider: ServerProvider): ServerProvider => ({
+      ...provider,
+      models: provider.models.map((model) =>
+        model.slug === "claude-opus-5-5" ? { ...model, slug: "claude-opus-5-6" } : model,
+      ),
+    });
+    expect(pick([login("a", 10, 30), with56(login("b", 10, 30))], "claude-opus-5-6")).toBe("b");
+    expect(pick([with56(login("b", 10, 60))], "claude-opus-5-6")).toBeUndefined();
   });
 
   it("turns the swarm on when the message says auto swarm, at the level's own effort", () => {
@@ -2307,7 +2318,7 @@ describe("Auto switches", () => {
     ).not.toMatch(/sonnet|haiku/i);
     expect(
       autoOrchestratorNote("high", { swarm: false, strong: true, freeWorkers: true }),
-    ).toContain("claude-sonnet-5-5");
+    ).toContain("claude-sonnet-5-6");
     expect(isAutoOrchestratorOnlyTarget("antigravity", "gemini-4-hydrogen")).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("opencode", "opencode/hy4-flash-free")).toBe(false);
   });
