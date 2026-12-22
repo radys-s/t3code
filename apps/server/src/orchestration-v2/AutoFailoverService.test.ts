@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the routing state file through a real temp directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the routing state file through a real temp directory.
 import {
   ProviderInstanceId,
   RunId,
@@ -411,6 +411,20 @@ describe("autoWorkerBench", () => {
     expect(bench(busy, provider("antigravity"), "gemini-4-hydrogen")).toEqual({
       untilMs: now + 5 * 60_000,
       pool: "gemini",
+    });
+  });
+
+  it("benches a model that refuses an effort its catalog offers", () => {
+    const model = "school/Qwen3.8-27B";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.invalid-request",
+      lastError:
+        "Unexpected reasoning effort high. Supported types are xhigh (default), medium, and low.",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
     });
   });
 
