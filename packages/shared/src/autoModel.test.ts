@@ -118,6 +118,30 @@ const routeTo = (providers: ReadonlyArray<ServerProvider>) =>
 
 describe("resolveAutoModelSelection", () => {
   it.each([
+    ["low", "sonnet"],
+    ["medium", "opus"],
+    ["high", "opus"],
+  ])("upgrades a sticky %s Claude route to %s 5.6 when available", (level, family) => {
+    const account = claude("claudeAuto", 0);
+    const oldModel = "claude-" + family + "-5-5";
+    const model = "claude-" + family + "-5-6";
+    const current = { instanceId: account.instanceId, model: oldModel };
+    const route = (provider: ServerProvider) =>
+      resolveAutoModelSelection({ selection: auto(level), providers: [provider], now, current })
+        ?.selection.model;
+    expect(route(account)).toBe(oldModel);
+    expect(
+      route({
+        ...account,
+        models: [
+          ...account.models,
+          { slug: model, name: model, isCustom: false, capabilities: null },
+        ],
+      }),
+    ).toBe(model);
+  });
+
+  it.each([
     ["Fix the typo in README.md", false, "low"],
     ["Co je inode?", false, "low"],
     ["Translate this", true, "medium"],

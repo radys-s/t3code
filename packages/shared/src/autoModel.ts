@@ -1299,13 +1299,6 @@ export function resolveAutoModelSelection(
   const swarm = autoSwarm(input.task, input.selection, input.current);
   const strong = autoSuper(level, input.task, input.selection, input.current);
   const astra = newestCodexAstra(input.providers);
-  const tiers = AUTO_TIERS[level].map((tier) =>
-    tier.map((candidate) =>
-      candidate.driver === "codex" && candidate.model === ASTRA_FLOOR
-        ? { ...candidate, model: astra }
-        : candidate,
-    ),
-  );
   // Display-only windows come from Auto's own state, which `blocked` and `turnsToday` carry.
   const providers = input.providers.map(withoutAutoWindows);
   const open = (provider: ServerProvider, candidate: AutoCandidate) =>
@@ -1316,6 +1309,24 @@ export function resolveAutoModelSelection(
       candidate.model,
       autoQuotaPool(provider.driver, candidate.model),
     );
+  const tiers = AUTO_TIERS[level].map((tier) =>
+    tier.map((candidate) => {
+      if (candidate.driver === "codex" && candidate.model === ASTRA_FLOOR) {
+        return { ...candidate, model: astra };
+      }
+      if (candidate.model === "claude-opus-5-5" || candidate.model === "claude-sonnet-5-5") {
+        const upgraded = { ...candidate, model: candidate.model.replace(/5-5$/, "5-6") };
+        if (
+          providers.some(
+            (provider) => provider.driver === "claudeAgent" && open(provider, upgraded),
+          )
+        ) {
+          return upgraded;
+        }
+      }
+      return candidate;
+    }),
+  );
   const optionsIn = (tier: ReadonlyArray<AutoCandidate>, allowOverCap: boolean) =>
     tier.flatMap((candidate, order) =>
       providers
