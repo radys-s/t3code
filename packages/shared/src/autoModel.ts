@@ -439,7 +439,7 @@ function autoSwarmNote(level: AutoLevel): string {
 
 /** The default where a project leaves free workers on: their daily allowance is spent first. */
 function autoFreeFirstNote(level: AutoLevel): string {
-  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: before you open more than three files or run a search across the repo, send a read-only brief and work from the worker's summary, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
+  return `Free workers first: hand every specified piece to a free worker with delegate_task, whatever its size, instead of the usual line thresholds. Reading too: files you only need a summary of go to a read-only brief; read yourself only what you must judge, because everything you read is paid for again on each of your later turns. Leave target out and T3 picks a free model that does not train on inputs; what is left of their daily allowance is lost each night. Run up to ${autoWorkerLimit(level)} workers at once. ${FREE_WORKER_BRIEF} ${AUTO_LEAD_KEEPS}`;
 }
 
 /** A chat on a model picked by hand spends free workers first too, at Auto Medium's cap. */
@@ -457,7 +457,7 @@ const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a s
 
 /** How every Auto orchestrator replies; it rides each task turn, next to the user's message. */
 export const AUTO_REPLY_NOTE =
-  "Reply format: anything you need from the user (a decision, a yes, an action only they can do) goes through your question tool as a card, never only in text; with no question tool, make it the first line, starting **You:**. The final text is at most 5 short lines: the result in one sentence, then up to 3 bullets. No section headings, logs, file lists or commit hashes unless the user asks for details.";
+  "Reply format: anything you need from the user (a decision, a yes, an action only they can do) goes through your question tool as a card, never only in text; with no question tool, put it right under the Skills: line, starting **You:**. The final text is at most 5 short lines: the result in one sentence, then up to 3 bullets. No section headings, logs, file lists or commit hashes unless the user asks for details.";
 
 /**
  * A Claude orchestrator's Auto level and switches for one task turn. Claude Code freezes its system

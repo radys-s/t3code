@@ -67,7 +67,7 @@ export function matchSkillRoutes(
 
 function skillRouteNote(skills: ReadonlyArray<string>, skillsDir: string): string {
   const rule =
-    "Writing a skill's name does not load it. A `Skills:` line lists only skills loaded in this thread and never `auto`, `caveman` or `english-only`; leave the line out when there are none.";
+    "Writing a skill's name does not load it. A `Skills:` line lists only skills loaded in this thread and never `auto`; leave the line out when there are none.";
   if (skills.length === 0) {
     return `Skill check: no keyword matched this message. If a skill fits its intent or the phase of the task you are continuing, load it before your first other tool call, unless its instructions are already in this thread. ${rule}`;
   }
