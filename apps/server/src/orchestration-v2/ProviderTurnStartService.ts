@@ -2547,7 +2547,7 @@ export const layer: Layer.Layer<
         });
         if (worker !== null) {
           workerNote =
-            "Free worker eligible now for this turn. Previous quota refusals may have expired. Call delegate_task with target.driverKind opencode for the first independent piece before doing it yourself. Never send a probe.";
+            "Free worker eligible now for this turn. Previous quota refusals may have expired. Call delegate_task with target left out for the first independent piece before doing it yourself. Never send a probe.";
         }
       }
       const planning = [
