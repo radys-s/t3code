@@ -3684,10 +3684,16 @@ const make = Effect.gen(function* () {
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       yield* enforceLocalDelegateRules(parent);
       const autoParent = isAutoModelSelection(parent.thread.modelSelection);
+      // No model named and nothing but OpenCode asked for: the picker skips benched models.
+      const requestedInstance = input.target?.providerInstanceId;
       const implicitFreeWorker =
-        input.target?.driverKind === undefined &&
-        input.target?.providerInstanceId === undefined &&
         input.target?.model === undefined &&
+        (input.target?.driverKind === undefined || input.target.driverKind === "opencode") &&
+        (requestedInstance === undefined ||
+          providers.some(
+            (provider) =>
+              provider.instanceId === requestedInstance && provider.driver === "opencode",
+          )) &&
         providers.some((provider) => provider.driver === "opencode" && provider.enabled);
       const workerTarget =
         (autoParent || implicitFreeWorker) && !isRetryOfAcceptedDelegation
