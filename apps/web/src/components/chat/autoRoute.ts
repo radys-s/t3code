@@ -14,10 +14,10 @@ import {
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
 
-/** What the `auto` model would run as right now, for labels such as "Auto · Opus 5.5 (B)". */
+/** What the `auto` model would run as right now, for labels such as "Auto · Opus 5.6 (B)". */
 export interface AutoRoute {
   readonly driverKind: ProviderDriverKind;
-  /** The concrete model and its account, such as "Opus 5.5 (B)". */
+  /** The concrete model and its account, such as "Opus 5.6 (B)". */
   readonly label: string;
 }
 

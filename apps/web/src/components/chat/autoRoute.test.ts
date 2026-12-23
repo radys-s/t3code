@@ -42,8 +42,8 @@ function provider(
 
 const claudeModels = [
   { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
-  { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
-  { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  { slug: "claude-opus-5-6", name: "Claude Opus 5.6" },
+  { slug: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
   { slug: "auto", name: "Auto" },
 ];
 
@@ -96,10 +96,10 @@ describe("describeAutoRoute", () => {
     ]);
     const medium = describeAutoRoute({ entries, now });
     expect(medium?.driverKind).toBe("claudeAgent");
-    expect(medium?.label).toMatch(/^.*Opus 5\.5 \(B\)$/);
+    expect(medium?.label).toMatch(/^.*Opus 5\.6 \(B\)$/);
 
     const low = describeAutoRoute({ entries, options: [{ id: "effort", value: "low" }], now });
-    expect(low?.label).toMatch(/Sonnet 5\.5 \(B\)$/);
+    expect(low?.label).toMatch(/Sonnet 5\.6 \(B\)$/);
   });
 
   it("names another provider when both Claude accounts are used up", () => {

@@ -3020,7 +3020,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           instanceId: claudeInstanceId,
           driver: ProviderDriverKind.make("claudeAgent"),
         }),
-        models: ["claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"].map((slug) => ({
+        models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2"].map((slug) => ({
           slug,
           name: slug,
           isCustom: false,
@@ -3103,8 +3103,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const refusal = "Auto threads keep Codex and Claude models as orchestrators";
       const failureText = (exit: Exit.Exit<unknown, unknown>) =>
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      const opus = { providerInstanceId: claudeInstanceId, model: "claude-opus-5-5" };
-      const haiku = { providerInstanceId: claudeInstanceId, model: "claude-haiku-5-5" };
+      const opus = { providerInstanceId: claudeInstanceId, model: "claude-opus-5-6" };
+      const sonnet = { providerInstanceId: claudeInstanceId, model: "claude-sonnet-5-6" };
       clearAutoCooldowns();
       // The free Antigravity pool has spent its daily budget.
       for (let i = 0; i < 10; i++) recordAutoTurn(antigravityInstanceId, "gemini", nowMs);
@@ -3120,9 +3120,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         refusal,
       );
       // Without Super no Claude model works, however it is named and however much quota is spare.
-      assert.include(failureText(yield* delegateFrom(autoSelection, haiku)), refusal);
+      assert.include(failureText(yield* delegateFrom(autoSelection, sonnet)), refusal);
       assert.include(
-        failureText(yield* delegateFrom(autoSelection, { model: "claude-haiku-5-5" })),
+        failureText(yield* delegateFrom(autoSelection, { model: "claude-sonnet-5-6" })),
         refusal,
       );
       // A free pool that is out does not spill onto a Claude login either.
@@ -3145,7 +3145,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         refusal,
       );
       assert.include(
-        failureText(yield* delegateFrom(autoSelection, { ...peer, model: "claude-haiku-5-5" })),
+        failureText(yield* delegateFrom(autoSelection, { ...peer, model: "claude-sonnet-5-6" })),
         "pass both target.driverKind and target.model",
       );
       const opencodeDriver = ProviderDriverKind.make("opencode");
@@ -3170,21 +3170,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       });
       const sent = () => dispatched.map((command) => command.modelSelection?.model);
       const beforeLight = dispatched.length;
-      assert.include(failureText(yield* delegateFrom(stamped("high", false), haiku)), refusal);
-      assert.include(failureText(yield* delegateFrom(stamped("medium", true), haiku)), refusal);
-      // 70% used with half the week left is behind pace: no quota to spare.
+      assert.include(failureText(yield* delegateFrom(stamped("high", false), sonnet)), refusal);
+      assert.include(failureText(yield* delegateFrom(stamped("medium", true), sonnet)), refusal);
+      // 80% used is past the share a strong worker may start on: no quota to spare.
       assert.include(
-        failureText(yield* delegateFrom(stamped("high", true), haiku, 70)),
+        failureText(yield* delegateFrom(stamped("high", true), sonnet, 80)),
         "Every Auto worker is out",
       );
       // A bare model must not inherit the parent's login around the spare-quota check.
       assert.include(
-        failureText(yield* delegateFrom(stamped("high", true), { model: "claude-haiku-5-5" }, 70)),
+        failureText(yield* delegateFrom(stamped("high", true), { model: "claude-sonnet-5-6" }, 80)),
         "Every Auto worker is out",
       );
-      yield* delegateFrom(stamped("high", true), haiku);
+      yield* delegateFrom(stamped("high", true), sonnet);
       yield* delegateFrom(stamped("high", true), hydrogen);
-      assert.deepEqual(sent().slice(beforeLight), ["claude-haiku-5-5", "claude-haiku-5-5"]);
+      assert.deepEqual(sent().slice(beforeLight), ["claude-sonnet-5-6", "claude-sonnet-5-6"]);
       const before = dispatched.length;
       assert.include(failureText(yield* delegateFrom(stamped("high", false), opus)), refusal);
       assert.include(failureText(yield* delegateFrom(stamped("medium", true), opus)), refusal);
@@ -3198,7 +3198,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         refusal,
       );
       yield* delegateFrom(stamped("high", true), opus);
-      assert.deepEqual(sent().slice(before), ["claude-opus-5-5"]);
+      assert.deepEqual(sent().slice(before), ["claude-opus-5-6"]);
       // Behind its weekly pace the account has no Opus to spare, and no normal worker has room.
       assert.include(
         failureText(yield* delegateFrom(stamped("high", true), opus, 70)),
@@ -3210,11 +3210,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         threadId: parentThreadId,
         driver: ProviderDriverKind.make("claudeAgent"),
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         status: "running",
       });
       yield* delegateFrom(stamped("high", true), opus, 10, [strongTask, strongTask]);
-      assert.deepEqual(sent().slice(before), ["claude-opus-5-5", "claude-haiku-5-5"]);
+      assert.deepEqual(sent().slice(before), ["claude-opus-5-6", "claude-sonnet-5-6"]);
     }),
   );
 

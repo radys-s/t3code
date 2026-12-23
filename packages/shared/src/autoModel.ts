@@ -45,6 +45,9 @@ const claude = (model: string, effort: string): AutoCandidate => ({
   model,
   effort,
 });
+/** Opus and Sonnet run as 5.6 only, in orchestrators and workers alike: no older version stands in. */
+const OPUS_MODEL = "claude-opus-5-6";
+const SONNET_MODEL = "claude-sonnet-5-6";
 /** Fable counts against the plan only on Max and Team premium seats (its own weekly allowance);
  * Pro bills it as usage credits, so Auto never routes it there. */
 const FABLE_MODEL = "claude-fable-5-2";
@@ -111,24 +114,24 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
   high: [
     // Its own tier, so a thread on Opus returns to Fable once an account has Fable room.
     [fable("high")],
-    [claude("claude-opus-5-5", "max")],
+    [claude(OPUS_MODEL, "max")],
     [
       codex(ASTRA_FLOOR, "high"),
       codex("gpt-6-astra", "high"),
       antigravity("gemini-4-hydrogen", "xhigh"),
     ],
-    [antigravity("claude-opus-4-6-thinking", "high"), claude("claude-sonnet-5-5", "high")],
+    [antigravity("claude-opus-4-6-thinking", "high"), claude(SONNET_MODEL, "high")],
     [codex("gpt-6-luna", "high")],
   ],
   medium: [
     [
-      claude("claude-opus-5-5", "medium"),
+      claude(OPUS_MODEL, "medium"),
       codex(ASTRA_FLOOR, "medium"),
       antigravity("gemini-4-hydrogen", "high"),
     ],
     [
       fable("medium"),
-      claude("claude-sonnet-5-5", "medium"),
+      claude(SONNET_MODEL, "medium"),
       codex("gpt-6-astra", "medium"),
       antigravity("claude-opus-4-6-thinking", "medium"),
       antigravity("claude-sonnet-4-6", "medium"),
@@ -136,7 +139,7 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
     [codex("gpt-6-luna", "medium")],
   ],
   low: [
-    [claude("claude-sonnet-5-5", "low"), codex("gpt-6-luna", "low")],
+    [claude(SONNET_MODEL, "low"), codex("gpt-6-luna", "low")],
     [codex("gpt-6.1-terra", "low")],
     [antigravity("gemini-4-hydrogen", "low"), antigravity("claude-sonnet-4-6", "low")],
   ],
@@ -453,7 +456,7 @@ function autoFreeWorkersOffNote(swarmSwitch: boolean): string {
 /** Strong workers a Super thread may run at once; free workers fill the rest of the level's cap. */
 export const AUTO_SUPER_WORKER_LIMIT = 2;
 
-const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent claude-sonnet-5-6, codex gpt-6.2-astra (or a newer gpt-<version>-astra in its catalog) or gpt-6-luna, or claudeAgent claude-opus-5-6. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
+const AUTO_SUPER_NOTE = `Auto workers: super. Jobs that need a strong model (a specified change across files, tests for tricky behavior, an understood but hard fix) may go to a strong worker: set target.driverKind and target.model to claudeAgent ${SONNET_MODEL}, codex gpt-6.2-astra (or a newer gpt-<version>-astra in its catalog) or gpt-6-luna, or claudeAgent ${OPUS_MODEL}. Mechanical edits, sweeps and docs stay on free workers. Run at most ${AUTO_SUPER_WORKER_LIMIT} strong workers at once. Fable is never a worker. When no account has quota to spare, T3 runs the job on a normal worker instead: the task result names the model that ran.`;
 
 /** How every Auto orchestrator replies; it rides each task turn, next to the user's message. */
 export const AUTO_REPLY_NOTE =
@@ -937,36 +940,27 @@ export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set([
 /** The model Auto uses for private-code workers. */
 const PRIVATE_WORKER_MODEL = "gemini-4-hydrogen";
 
-/** Claude's light models; Opus and Fable stay orchestrators. The first is the default worker. */
-const CLAUDE_WORKER_MODELS: ReadonlyArray<string> = [
-  "claude-sonnet-5-5",
-  "claude-sonnet-5-6",
-  "claude-haiku-5-5",
-];
-
+/** The one Claude model for ordinary delegated work; Opus and Fable stay orchestrators. */
 export function isAutoClaudeWorkerModel(model: string): boolean {
-  return CLAUDE_WORKER_MODELS.includes(model);
+  return model === SONNET_MODEL;
 }
 
 /** The strong workers a Super thread may use. Sonnet is one too: Super frees it from spare quota. */
 const SUPER_LUNA_MODEL = "gpt-6-luna";
-const SUPER_OPUS_MODELS: ReadonlyArray<string> = ["claude-opus-5-5", "claude-opus-5-6"];
-const SUPER_SONNET_MODELS: ReadonlyArray<string> = ["claude-sonnet-5-5", "claude-sonnet-5-6"];
 /** A strong worker runs only on an account with this much of every window still left. */
 const SUPER_MAX_USED_PERCENT = 70;
 
 export function isAutoStrongWorker(driver: string | undefined, model: string): boolean {
   return (
     (driver === "codex" && (isCurrentAstra(model) || model === SUPER_LUNA_MODEL)) ||
-    (driver === "claudeAgent" &&
-      (SUPER_OPUS_MODELS.includes(model) || SUPER_SONNET_MODELS.includes(model)))
+    (driver === "claudeAgent" && (model === OPUS_MODEL || model === SONNET_MODEL))
   );
 }
 
 /**
  * A delegate target Auto keeps for orchestration: Codex, every Claude login, and Opus or Fable on
- * any provider. Super opens the strong workers and Claude's light models. Fable stays closed:
- * workers would drain the allowance the orchestrator runs on.
+ * any provider. Super opens the strong workers. Fable stays closed: workers would drain the
+ * allowance the orchestrator runs on.
  */
 export function isAutoOrchestratorOnlyTarget(
   driver: string | undefined,
@@ -974,13 +968,7 @@ export function isAutoOrchestratorOnlyTarget(
   superMode = false,
 ): boolean {
   if (/fable/i.test(model)) return true;
-  if (
-    superMode &&
-    (isAutoStrongWorker(driver, model) ||
-      (driver === "claudeAgent" && isAutoClaudeWorkerModel(model)))
-  ) {
-    return false;
-  }
+  if (superMode && isAutoStrongWorker(driver, model)) return false;
   return driver === "codex" || driver === "claudeAgent" || /opus/i.test(model);
 }
 
@@ -993,7 +981,7 @@ export function superWorkerHasRoom(provider: ServerProvider, model: string, now:
   if (!usable(provider, model, now) || isAutoAware(provider)) return false;
   const peak = peakUsedPercent(provider, model, now);
   if (peak !== undefined && peak > SUPER_MAX_USED_PERCENT) return false;
-  if (!SUPER_OPUS_MODELS.includes(model)) return true;
+  if (model !== OPUS_MODEL) return true;
   const pace = weeklyPace(provider, model, now);
   return pace !== undefined && pace > NEUTRAL_WEEKLY_PACE;
 }
@@ -1124,7 +1112,7 @@ export function pickAutoWorker(input: {
     (driver === "antigravity"
       ? PRIVATE_WORKER_MODEL
       : driver === "claudeAgent"
-        ? CLAUDE_WORKER_MODELS[0]
+        ? SONNET_MODEL
         : undefined);
   const candidates = input.providers
     .filter(
@@ -1316,22 +1304,11 @@ export function resolveAutoModelSelection(
       autoQuotaPool(provider.driver, candidate.model),
     );
   const tiers = AUTO_TIERS[level].map((tier) =>
-    tier.map((candidate) => {
-      if (candidate.driver === "codex" && candidate.model === ASTRA_FLOOR) {
-        return { ...candidate, model: astra };
-      }
-      if (candidate.model === "claude-opus-5-5" || candidate.model === "claude-sonnet-5-5") {
-        const upgraded = { ...candidate, model: candidate.model.replace(/5-5$/, "5-6") };
-        if (
-          providers.some(
-            (provider) => provider.driver === "claudeAgent" && open(provider, upgraded),
-          )
-        ) {
-          return upgraded;
-        }
-      }
-      return candidate;
-    }),
+    tier.map((candidate) =>
+      candidate.driver === "codex" && candidate.model === ASTRA_FLOOR
+        ? { ...candidate, model: astra }
+        : candidate,
+    ),
   );
   const optionsIn = (tier: ReadonlyArray<AutoCandidate>, allowOverCap: boolean) =>
     tier.flatMap((candidate, order) =>

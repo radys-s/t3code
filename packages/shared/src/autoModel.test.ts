@@ -64,7 +64,7 @@ function claude(id: string, usedPercent: number, autoAware = true): ServerProvid
     auth: { status: "authenticated" },
     checkedAt: "2026-11-12T11:00:00.000Z",
     models: [
-      ...["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"].map((slug) => ({
+      ...["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"].map((slug) => ({
         slug,
         name: slug,
         isCustom: false,
@@ -121,24 +121,22 @@ describe("resolveAutoModelSelection", () => {
     ["low", "sonnet"],
     ["medium", "opus"],
     ["high", "opus"],
-  ])("upgrades a sticky %s Claude route to %s 5.6 when available", (level, family) => {
+  ])("runs %s on %s 5.6 only, also on a thread that ran 5.5", (level, family) => {
     const account = claude("claudeAuto", 0);
-    const oldModel = "claude-" + family + "-5-5";
-    const model = "claude-" + family + "-5-6";
-    const current = { instanceId: account.instanceId, model: oldModel };
+    const old = `claude-${family}-5-5`;
+    const listing = (slugs: ReadonlyArray<string>): ServerProvider => ({
+      ...account,
+      models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+    });
     const route = (provider: ServerProvider) =>
-      resolveAutoModelSelection({ selection: auto(level), providers: [provider], now, current })
-        ?.selection.model;
-    expect(route(account)).toBe(oldModel);
-    expect(
-      route({
-        ...account,
-        models: [
-          ...account.models,
-          { slug: model, name: model, isCustom: false, capabilities: null },
-        ],
-      }),
-    ).toBe(model);
+      resolveAutoModelSelection({
+        selection: auto(level),
+        providers: [provider],
+        now,
+        current: { instanceId: account.instanceId, model: old },
+      })?.selection.model;
+    expect(route(listing([old, `claude-${family}-5-6`]))).toBe(`claude-${family}-5-6`);
+    expect(route(listing(["claude-opus-5-5", "claude-sonnet-5-5"]))).toBeUndefined();
   });
 
   it.each([
@@ -256,20 +254,20 @@ describe("resolveAutoModelSelection", () => {
       resolveAutoModelSelection({ selection: auto("high"), providers, now })?.selection,
     ).toEqual({
       instanceId: "claudeAuto",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       options: [
         { id: "effort", value: "max" },
         { id: "auto", value: "high" },
       ],
     });
     expect(resolveAutoModelSelection({ selection: auto(), providers, now })?.selection.model).toBe(
-      "claude-opus-5-5",
+      "claude-opus-5-6",
     );
     expect(
       resolveAutoModelSelection({ selection: auto("low"), providers, now })?.selection,
     ).toEqual({
       instanceId: "claudeAuto",
-      model: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-6",
       options: [
         { id: "effort", value: "low" },
         { id: "auto", value: "low" },
@@ -292,7 +290,7 @@ describe("resolveAutoModelSelection", () => {
   });
 
   it("keeps the thread's current model until it passes 90% used", () => {
-    const current = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-5" };
+    const current = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-6" };
     const calm = [claude("claudeAuto", 60), claude("claudeAutoB", 5)];
     expect(
       resolveAutoModelSelection({ selection: auto(), providers: calm, now, current }),
@@ -304,7 +302,7 @@ describe("resolveAutoModelSelection", () => {
     ).toMatchObject({ sticky: false, selection: { instanceId: "claudeAutoB" } });
 
     // A higher weekly pace elsewhere does not move a thread whose account still has room.
-    const onB = { instanceId: ProviderInstanceId.make("claudeAutoB"), model: "claude-opus-5-5" };
+    const onB = { instanceId: ProviderInstanceId.make("claudeAutoB"), model: "claude-opus-5-6" };
     const urgentA = [
       withWeekly(claude("claudeAuto", 10), 68, inHours(52.8)),
       withWeekly(claude("claudeAutoB", 45), 40, inHours(149.8)),
@@ -448,12 +446,12 @@ describe("resolveAutoModelSelection", () => {
       const proA = withWeekly(claude("claudeAuto", 0), 40, inHours(100));
       // W is the furthest under its weekly pace, which used to win Medium's Opus.
       const picked = medium([proA, proB, maxW])?.selection;
-      expect(picked?.model).toBe("claude-opus-5-5");
+      expect(picked?.model).toBe("claude-opus-5-6");
       expect(picked?.instanceId).not.toBe("claudeAutoW");
       const spent = (provider: ServerProvider) => withWeekly(provider, 97, inHours(100));
       expect(medium([spent(proA), spent(proB), maxW])?.selection).toMatchObject({
         instanceId: "claudeAutoW",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       });
       // A Medium thread parked on W moves back once a Pro account has room.
       const onW = medium([spent(proA), spent(proB), maxW])!.selection;
@@ -464,7 +462,7 @@ describe("resolveAutoModelSelection", () => {
       // High's own fallback may still use W's Opus when its Fable allowance is spent.
       expect(high([spent(proB), withWindow(maxW, fableWindow(100))])?.selection).toMatchObject({
         instanceId: "claudeAutoW",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       });
     });
 
@@ -483,14 +481,14 @@ describe("resolveAutoModelSelection", () => {
       // W is the furthest under its weekly pace, and nothing is left to hold it for.
       expect(medium([proA, proB, withWindow(maxW, fableWindow(100))])).toMatchObject({
         instanceId: "claudeAutoW",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       });
       // A bench after a Fable limit failure counts too: the usage report may not show it yet.
       const fableBenched = (instanceId: string, model: string) =>
         instanceId === "claudeAutoW" && model === "claude-fable-5-2";
       expect(medium([proA, proB, maxW], fableBenched)).toMatchObject({
         instanceId: "claudeAutoW",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       });
     });
 
@@ -498,7 +496,7 @@ describe("resolveAutoModelSelection", () => {
       const fableSpent = withWindow(maxW, fableWindow(100));
       for (const providers of [[proB], [proB, fableSpent]]) {
         expect(high(providers)?.selection).toMatchObject({
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
           options: [
             { id: "effort", value: "max" },
             { id: "auto", value: "high" },
@@ -511,7 +509,7 @@ describe("resolveAutoModelSelection", () => {
       };
       expect(high([proB], onProFable)).toMatchObject({
         sticky: false,
-        selection: { model: "claude-opus-5-5" },
+        selection: { model: "claude-opus-5-6" },
       });
     });
 
@@ -521,7 +519,7 @@ describe("resolveAutoModelSelection", () => {
       const { displayName: _name, ...unaware } = plainW;
       const onOpus = {
         instanceId: ProviderInstanceId.make("claudeAgent_claudew"),
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         options: [
           { id: "effort", value: "medium" },
           { id: "auto", value: "medium" },
@@ -1147,9 +1145,9 @@ describe("resolveAutoModelSelection", () => {
         providers,
         now,
       })?.selection.model;
-    expect(pick("auto-high")).toBe("claude-opus-5-5");
-    expect(pick("auto-medium")).toBe("claude-opus-5-5");
-    expect(pick("auto-low")).toBe("claude-sonnet-5-5");
+    expect(pick("auto-high")).toBe("claude-opus-5-6");
+    expect(pick("auto-medium")).toBe("claude-opus-5-6");
+    expect(pick("auto-low")).toBe("claude-sonnet-5-6");
     expect(isAutoModelSlug("auto-low")).toBe(true);
     expect(isAutoModelSlug("auto-max")).toBe(false);
 
@@ -1164,12 +1162,12 @@ describe("resolveAutoModelSelection", () => {
     expect(
       resolveAutoModelSelection({ selection: routed, providers, now, current: routed }),
     ).toMatchObject({ sticky: true, level: "low", selection: routed });
-    const plain = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-5" };
+    const plain = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-6" };
     expect(autoLevelSelection(plain)).toBe(plain);
   });
 
   it("skips blocked instances, the thread's current one included", () => {
-    const current = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-5" };
+    const current = { instanceId: ProviderInstanceId.make("claudeAuto"), model: "claude-opus-5-6" };
     const calm = [claude("claudeAuto", 20), claude("claudeAutoB", 5)];
     const blocked = (instanceId: string) => instanceId === "claudeAuto";
     expect(
@@ -1338,10 +1336,10 @@ describe("resolveAutoModelSelection", () => {
       usedPercent: 100,
       resetsAt: weeklyReset,
     });
-    expect(autoBenchPool(opusOut, "claude-opus-5-5", now)).toBe("claude-opus-5-5");
+    expect(autoBenchPool(opusOut, "claude-opus-5-6", now)).toBe("claude-opus-5-6");
     // The 5-hour window covers the whole account.
-    expect(autoBenchPool(claude("claudeAuto", 100), "claude-opus-5-5", now)).toBe("*");
-    expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
+    expect(autoBenchPool(claude("claudeAuto", 100), "claude-opus-5-6", now)).toBe("*");
+    expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-6")).toBe("claude-sonnet-5-6");
   });
 
   it("benches only the model when its limit resets after every window the account reports", () => {
@@ -1383,8 +1381,21 @@ describe("pickAutoWorker", () => {
     it("runs Sonnet on the plain login furthest ahead of its weekly pace", () => {
       expect(pick([plainA, plainB, autoW, plainW])).toEqual({
         instanceId: "claudeAgent_claudew",
-        model: "claude-sonnet-5-5",
+        model: "claude-sonnet-5-6",
       });
+    });
+
+    it("takes no older Claude model from a login that lacks Sonnet 5.6", () => {
+      const older = {
+        ...plainW,
+        models: ["claude-sonnet-5-5", "claude-haiku-5-5"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+      } as unknown as ServerProvider;
+      expect(pick([older])).toBeNull();
     });
 
     it("leaves the second half of a login's session to the orchestrator on it", () => {
@@ -1392,7 +1403,7 @@ describe("pickAutoWorker", () => {
       const busyW = withWeekly(claude("claudeAgent_claudew", 60, false), 2, inHours(124));
       expect(pick([plainA, plainB, busyW])).toEqual({
         instanceId: "claudeAgent_2",
-        model: "claude-sonnet-5-5",
+        model: "claude-sonnet-5-6",
       });
     });
 
@@ -1674,7 +1685,7 @@ describe("pickAutoWorker", () => {
     expect(
       pickAutoWorker({
         providers,
-        requested: { instanceId: "claudeAuto", model: "claude-opus-5-5" },
+        requested: { instanceId: "claudeAuto", model: "claude-opus-5-6" },
         now,
         turnsToday: turnsFrom({}),
         blocked: never,
@@ -2003,7 +2014,7 @@ describe("Auto switches", () => {
       autoStateNote(
         {
           instanceId: ProviderInstanceId.make("claudeAuto"),
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
         },
         true,
       ),
@@ -2048,7 +2059,6 @@ describe("Auto switches", () => {
   it("gives a Super thread strong workers only on accounts with quota to spare", () => {
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-astra", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6.2-sol", true)).toBe(true);
-    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-6", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-6", true)).toBe(false);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-fable-5-2", true)).toBe(true);
@@ -2056,8 +2066,9 @@ describe("Auto switches", () => {
       true,
     );
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-astra", true)).toBe(true);
-    for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5"]) {
-      expect(isAutoOrchestratorOnlyTarget("claudeAgent", model, true)).toBe(false);
+    // Launches that named Opus or a free model ran on Sonnet 5.5 (2026-12-23): no 5.5 is a worker.
+    for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
+      expect(isAutoOrchestratorOnlyTarget("claudeAgent", model, true)).toBe(true);
     }
 
     const login = (id: string, fiveHourUsed: number, weeklyUsed: number, name = id) => ({
@@ -2072,7 +2083,7 @@ describe("Auto switches", () => {
         now,
         blocked: () => false,
       })?.instanceId;
-    const sonnet = "claude-sonnet-5-5";
+    const sonnet = "claude-sonnet-5-6";
     // The login with a Fable allowance carries the orchestrator, so another one goes first.
     const w = withWindow(login("w", 5, 5), {
       id: "seven_day_fable",
@@ -2086,18 +2097,15 @@ describe("Auto switches", () => {
     // An "Auto…" instance carries the orchestrator prompt and never runs a worker.
     expect(pick([login("auto", 5, 5, "Auto W")], sonnet)).toBeUndefined();
     // Half the week is left: 30% used is ahead of pace, 60% is behind and has no Opus to spare.
-    expect(pick([login("a", 10, 30)], "claude-opus-5-5")).toBe("a");
-    expect(pick([login("a", 10, 60)], "claude-opus-5-5")).toBeUndefined();
+    expect(pick([login("a", 10, 30)], "claude-opus-5-6")).toBe("a");
+    expect(pick([login("a", 10, 60)], "claude-opus-5-6")).toBeUndefined();
     expect(pick([login("a", 10, 60)], sonnet)).toBe("a");
-    // Opus 5.6 follows the same pace rule, and only a login that lists it can run it.
-    const with56 = (provider: ServerProvider): ServerProvider => ({
+    // Only a login that lists the model can run it.
+    const without = (provider: ServerProvider): ServerProvider => ({
       ...provider,
-      models: provider.models.map((model) =>
-        model.slug === "claude-opus-5-5" ? { ...model, slug: "claude-opus-5-6" } : model,
-      ),
+      models: provider.models.filter((model) => model.slug !== "claude-opus-5-6"),
     });
-    expect(pick([login("a", 10, 30), with56(login("b", 10, 30))], "claude-opus-5-6")).toBe("b");
-    expect(pick([with56(login("b", 10, 60))], "claude-opus-5-6")).toBeUndefined();
+    expect(pick([without(login("a", 5, 20)), login("b", 10, 30)], "claude-opus-5-6")).toBe("b");
   });
 
   it("turns the swarm on when the message says auto swarm, at the level's own effort", () => {
@@ -2299,7 +2307,7 @@ describe("Auto switches", () => {
       { id: "autoSwarm", value: true },
     ]);
     // Any other pick, and a thread not on Auto, keep what the row remembered.
-    expect(autoPickOptions("claude-opus-5-5", thread("high", "autoSwarm"), off)).toBe(off);
+    expect(autoPickOptions("claude-opus-5-6", thread("high", "autoSwarm"), off)).toBe(off);
     const plain = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" };
     expect(autoPickOptions("auto-high", plain, off)).toBe(off);
     expect(autoPickOptions("auto-high", plain, undefined)).toBeUndefined();
@@ -2307,11 +2315,11 @@ describe("Auto switches", () => {
 
   it("keeps Codex, every Claude login and every Opus or Fable for orchestration", () => {
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-luna")).toBe(true);
-    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-6")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget(undefined, "claude-fable-5-2")).toBe(true);
     // Claude workers ran on Claude W without Super (2026-12-04): Super is the only way in.
-    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-5")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-6")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-haiku-5-5")).toBe(true);
     expect(
       autoOrchestratorNote("high", { swarm: false, strong: false, freeWorkers: true }),
