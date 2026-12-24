@@ -680,22 +680,24 @@ describe("resolveAutoModelSelection", () => {
     const gpt = {
       ...claude("codex", 10, false),
       driver: ProviderDriverKind.make("codex"),
-      models: [{ slug: "gpt-6-astra", name: "GPT-6 Astra", isCustom: false, capabilities: null }],
+      models: [
+        { slug: "gpt-6.2-astra", name: "GPT-6.2 Astra", isCustom: false, capabilities: null },
+      ],
     } as unknown as ServerProvider;
     const agy = {
       ...claude("agy", 0, false),
       driver: ProviderDriverKind.make("antigravity"),
       models: [
         {
-          slug: "claude-sonnet-4-6",
-          name: "Claude Sonnet 4.6",
+          slug: "gemini-4-hydrogen",
+          name: "Gemini 4 Hydrogen",
           isCustom: false,
           capabilities: null,
         },
       ],
       usageLimits: undefined,
     } as unknown as ServerProvider;
-    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-astra" };
+    const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" };
     expect(
       resolveAutoModelSelection({ selection: auto(), providers: [agy, gpt], now, current }),
     ).toMatchObject({ sticky: true, selection: { instanceId: "codex" } });
@@ -744,34 +746,36 @@ describe("resolveAutoModelSelection", () => {
     ).toBe("claudeAuto");
   });
 
-  it("falls back to Claude on the Antigravity subscription", () => {
+  it("falls back to Antigravity, but not on a runtime the manifest rates broken", () => {
     const antigravity = {
       ...claude("antigravity", 0, false),
       driver: ProviderDriverKind.make("antigravity"),
-      models: ["claude-opus-4-6-thinking", "claude-sonnet-4-6"].map((slug) => ({
-        slug,
-        name: slug,
-        isCustom: false,
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "thinking_level",
-              label: "Thinking",
-              type: "select" as const,
-              options: ["low", "medium", "high"].map((id) => ({ id, label: id })),
-            },
-          ],
+      models: [
+        {
+          slug: "gemini-4-hydrogen",
+          name: "Gemini 4 Hydrogen",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thinking_level",
+                label: "Thinking",
+                type: "select" as const,
+                options: ["low", "medium", "high"].map((id) => ({ id, label: id })),
+              },
+            ],
+          },
         },
-      })),
+      ],
     } as unknown as ServerProvider;
     const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100), antigravity];
     expect(
       resolveAutoModelSelection({ selection: auto(), providers, now })?.selection,
     ).toMatchObject({
       instanceId: "antigravity",
-      model: "claude-opus-4-6-thinking",
+      model: "gemini-4-hydrogen",
       options: [
-        { id: "thinking_level", value: "medium" },
+        { id: "thinking_level", value: "high" },
         { id: "auto", value: "medium" },
       ],
     });
@@ -834,11 +838,11 @@ describe("resolveAutoModelSelection", () => {
       "gpt-6-luna",
     ];
     const without = (...dropped: string[]) => plus.filter((slug) => !dropped.includes(slug));
-    const opus = other("agyOpus", "antigravity", "claude-opus-4-6-thinking", "thinking_level");
-    const pick = (level: string, slugs: ReadonlyArray<string>) =>
+    const agy = other("agy", "antigravity", "gemini-4-hydrogen", "thinking_level");
+    const pick = (level: string, slugs: ReadonlyArray<string>, extra: ServerProvider[] = []) =>
       resolveAutoModelSelection({
         selection: auto(level),
-        providers: [...claudeOut, opus, other("codex", "codex", slugs, "reasoningEffort")],
+        providers: [...claudeOut, ...extra, other("codex", "codex", slugs, "reasoningEffort")],
         now,
       })?.selection;
 
@@ -852,10 +856,8 @@ describe("resolveAutoModelSelection", () => {
       ],
     });
     expect(pick("high", without("gpt-6.2-astra"))?.model).toBe("gpt-6-astra");
-    // Without Astra, High leaves Codex for Antigravity Opus 4.6: Sol is not an orchestrator.
-    expect(pick("high", without("gpt-6.2-astra", "gpt-6-astra"))?.model).toBe(
-      "claude-opus-4-6-thinking",
-    );
+    // Without Astra, High drops to Luna: Sol is not an orchestrator.
+    expect(pick("high", without("gpt-6.2-astra", "gpt-6-astra"))?.model).toBe("gpt-6-luna");
     expect(pick("medium", plus)).toMatchObject({
       instanceId: "codex",
       model: "gpt-6.2-astra",
@@ -864,8 +866,7 @@ describe("resolveAutoModelSelection", () => {
         { id: "auto", value: "medium" },
       ],
     });
-    // GPT-6 Astra shares the next tier with Antigravity Opus 4.6, which wins on its daily budget.
-    expect(pick("medium", without("gpt-6.2-astra"))?.model).toBe("claude-opus-4-6-thinking");
+    expect(pick("medium", without("gpt-6.2-astra"))?.model).toBe("gpt-6-astra");
     // A newer Astra in the Codex catalog takes the top slot, and a thread on the old one moves.
     const withNewer = [...plus, "gpt-6.3-astra"];
     expect(pick("medium", withNewer)?.model).toBe("gpt-6.3-astra");
@@ -882,7 +883,7 @@ describe("resolveAutoModelSelection", () => {
     expect(isAutoStrongWorker("codex", "gpt-6-astra")).toBe(false);
     const sols = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"];
     for (const level of ["high", "medium", "low"]) {
-      expect(pick(level, sols)?.instanceId).not.toBe("codex");
+      expect(pick(level, sols)).toBeUndefined();
     }
     // A thread Auto parked on Sol earlier moves to Astra on its next message.
     expect(
@@ -903,9 +904,11 @@ describe("resolveAutoModelSelection", () => {
       ],
     });
     expect(pick("low", without("gpt-6-luna"))?.model).toBe("gpt-6.1-terra");
-    // A listing with only Luna is skipped at high and medium.
-    expect(pick("high", ["gpt-6-luna"])?.instanceId).toBe("agyOpus");
-    expect(pick("medium", ["gpt-6-luna"])?.instanceId).toBe("agyOpus");
+    // Hydrogen goes before Luna at high and medium, and after every Codex model at low.
+    expect(pick("high", ["gpt-6-luna"], [agy])?.instanceId).toBe("agy");
+    expect(pick("medium", ["gpt-6-luna"], [agy])?.instanceId).toBe("agy");
+    expect(pick("low", ["gpt-6.1-terra"], [agy])?.instanceId).toBe("codex");
+    expect(pick("low", sols, [agy])?.instanceId).toBe("agy");
 
     for (const level of ["high", "medium", "low"]) {
       expect(
@@ -915,28 +918,6 @@ describe("resolveAutoModelSelection", () => {
           now,
         })?.selection.instanceId,
       ).toBe("claudeAuto");
-    }
-    for (const [id, driver, model, option] of [
-      ["agy", "antigravity", "claude-sonnet-4-6", "thinking_level"],
-    ] as const) {
-      expect(
-        resolveAutoModelSelection({
-          selection: auto("low"),
-          providers: [
-            other("codex", "codex", plus, "reasoningEffort"),
-            other(id, driver, model, option),
-          ],
-          now,
-        })?.selection.instanceId,
-      ).toBe("codex");
-      // Low starts with Sonnet 5.5 or Luna; Antigravity comes after.
-      expect(
-        resolveAutoModelSelection({
-          selection: auto("low"),
-          providers: [other(id, driver, model, option)],
-          now,
-        })?.selection.instanceId,
-      ).toBe(id);
     }
 
     const codex = other("codex", "codex", "gpt-6-luna", "reasoningEffort");
@@ -985,7 +966,7 @@ describe("resolveAutoModelSelection", () => {
     }
   });
 
-  it("prefers Hydrogen before Antigravity Claude and skips DeepSeek at every Auto level", () => {
+  it("runs Hydrogen, never Antigravity's Claude or DeepSeek, at every Auto level", () => {
     const agyModel = (
       slug: string,
       optionId: string,
@@ -1005,7 +986,7 @@ describe("resolveAutoModelSelection", () => {
         ],
       },
     });
-    const agy = (geminiUsed: number, claudeUsed: number) =>
+    const agy = (geminiUsed: number) =>
       ({
         ...claude("antigravity", 0, false),
         driver: ProviderDriverKind.make("antigravity"),
@@ -1029,7 +1010,7 @@ describe("resolveAutoModelSelection", () => {
               id: "claude-5h",
               kind: "session",
               label: "Claude",
-              usedPercent: claudeUsed,
+              usedPercent: 0,
               resetsAt,
               modelIds: ["claude-opus-4-6-thinking", "claude-sonnet-4-6"],
             },
@@ -1068,7 +1049,7 @@ describe("resolveAutoModelSelection", () => {
       expect(
         resolveAutoModelSelection({
           selection: auto(level),
-          providers: [...claudeOut, agy(10, 0), openCode],
+          providers: [...claudeOut, agy(10), openCode],
           now,
         })?.selection,
       ).toMatchObject({
@@ -1083,7 +1064,7 @@ describe("resolveAutoModelSelection", () => {
     expect(
       resolveAutoModelSelection({
         selection: auto("low"),
-        providers: [...claudeOut, agy(10, 0)],
+        providers: [...claudeOut, agy(10)],
         now,
       })?.selection,
     ).toMatchObject({
@@ -1095,42 +1076,13 @@ describe("resolveAutoModelSelection", () => {
       ],
     });
 
-    // Once Hydrogen is depleted, Antigravity Claude models take over.
-    expect(
-      resolveAutoModelSelection({
-        selection: auto("high"),
-        providers: [...claudeOut, agy(100, 0), openCode],
-        now,
-      })?.selection,
-    ).toMatchObject({
-      instanceId: "antigravity",
-      model: "claude-opus-4-6-thinking",
-      options: [
-        { id: "thought_level", value: "high" },
-        { id: "auto", value: "high" },
-      ],
-    });
-    expect(
-      resolveAutoModelSelection({
-        selection: auto("low"),
-        providers: [...claudeOut, agy(100, 0)],
-        now,
-      })?.selection,
-    ).toMatchObject({
-      instanceId: "antigravity",
-      model: "claude-sonnet-4-6",
-      options: [
-        { id: "thought_level", value: "low" },
-        { id: "auto", value: "low" },
-      ],
-    });
-
-    // Free DeepSeek is reserved for explicitly delegated workers.
+    // With Hydrogen out nothing runs the thread: Antigravity's Claude has room but is too old, and
+    // free DeepSeek is reserved for delegated workers.
     for (const level of ["high", "medium", "low"] as const) {
       expect(
         resolveAutoModelSelection({
           selection: auto(level),
-          providers: [...claudeOut, agy(100, 100), openCode],
+          providers: [...claudeOut, agy(100), openCode],
           now,
         }),
       ).toBeNull();
@@ -1231,7 +1183,7 @@ describe("resolveAutoModelSelection", () => {
       ({
         ...claude(id, 0, false),
         driver: ProviderDriverKind.make("antigravity"),
-        models: [thought("gemini-4-hydrogen"), thought("claude-opus-4-6-thinking")],
+        models: [thought("gemini-4-hydrogen")],
         usageLimits: undefined,
       }) as unknown as ServerProvider;
     const claudeOut = [claude("claudeAuto", 100), claude("claudeAutoB", 100)];
@@ -1239,14 +1191,13 @@ describe("resolveAutoModelSelection", () => {
     const cap = AUTO_DAILY_TURN_CAPS["gemini"]!;
     const route = (
       turns: Record<string, number>,
-      blocked?: (id: string, m: string, pool: string) => boolean,
+      from: ReadonlyArray<ServerProvider> = providers,
     ) =>
       resolveAutoModelSelection({
         selection: auto("medium"),
-        providers,
+        providers: from,
         now,
         turnsToday: (id, pool) => turns[`${id}|${pool}`] ?? 0,
-        ...(blocked ? { blocked } : {}),
       })?.selection;
 
     it("sends the turn to the account that spent less of its Hydrogen today", () => {
@@ -1255,16 +1206,18 @@ describe("resolveAutoModelSelection", () => {
     });
 
     it("moves to the next tier when both accounts reach the daily Hydrogen cap", () => {
-      expect(route({ "agyA|gemini": cap, "agyB|gemini": cap })?.model).toBe(
-        "claude-opus-4-6-thinking",
+      const luna = {
+        ...claude("codex", 0, false),
+        driver: ProviderDriverKind.make("codex"),
+        models: [thought("gpt-6-luna")],
+      } as unknown as ServerProvider;
+      expect(route({ "agyA|gemini": cap, "agyB|gemini": cap }, [...providers, luna])?.model).toBe(
+        "gpt-6-luna",
       );
     });
 
     it("still uses an account past its cap when nothing else is left", () => {
-      const capped = { "agyA|gemini": cap, "agyB|gemini": cap };
-      const claudeCap = AUTO_DAILY_TURN_CAPS["third-party"]!;
-      const all = { ...capped, "agyA|third-party": claudeCap, "agyB|third-party": claudeCap };
-      expect(route(all)?.model).toBe("gemini-4-hydrogen");
+      expect(route({ "agyA|gemini": cap, "agyB|gemini": cap })?.model).toBe("gemini-4-hydrogen");
     });
 
     it("picks the same route whatever order the providers are listed in", () => {
@@ -1295,21 +1248,12 @@ describe("resolveAutoModelSelection", () => {
                 usedPercent: 100,
                 modelIds: ["gemini-4-hydrogen"],
               },
-              {
-                id: "auto-budget-third-party",
-                kind: "other",
-                label: "Claude",
-                usedPercent: 100,
-                modelIds: ["claude-opus-4-6-thinking"],
-              },
             ],
           },
         }) as unknown as ServerProvider;
       const capped = {
         "agyA|gemini": cap,
         "agyB|gemini": cap,
-        "agyA|third-party": AUTO_DAILY_TURN_CAPS["third-party"]!,
-        "agyB|third-party": AUTO_DAILY_TURN_CAPS["third-party"]!,
       };
       expect(
         resolveAutoModelSelection({
@@ -1319,11 +1263,6 @@ describe("resolveAutoModelSelection", () => {
           turnsToday: (id, pool) => capped[`${id}|${pool}` as keyof typeof capped] ?? 0,
         })?.selection.model,
       ).toBe("gemini-4-hydrogen");
-    });
-
-    it("benches only the quota pool that ran out", () => {
-      const hydrogenOut = (_id: string, _model: string, pool: string) => pool === "gemini";
-      expect(route({}, hydrogenOut)?.model).toBe("claude-opus-4-6-thinking");
     });
   });
 
@@ -1340,6 +1279,15 @@ describe("resolveAutoModelSelection", () => {
     // The 5-hour window covers the whole account.
     expect(autoBenchPool(claude("claudeAuto", 100), "claude-opus-5-6", now)).toBe("*");
     expect(autoQuotaPool("claudeAgent", "claude-sonnet-5-6")).toBe("claude-sonnet-5-6");
+    // The account keeps its other models: Medium drops from Opus to Sonnet on it.
+    expect(
+      resolveAutoModelSelection({
+        selection: auto("medium"),
+        providers: [claude("claudeAuto", 10)],
+        now,
+        blocked: (_id, _model, pool) => pool === "claude-opus-5-6",
+      })?.selection,
+    ).toMatchObject({ instanceId: "claudeAuto", model: "claude-sonnet-5-6" });
   });
 
   it("benches only the model when its limit resets after every window the account reports", () => {
@@ -2065,6 +2013,7 @@ describe("Auto switches", () => {
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking", true)).toBe(
       true,
     );
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-sonnet-4-6", true)).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-astra", true)).toBe(true);
     // Launches that named Opus or a free model ran on Sonnet 5.5 (2026-12-23): no 5.5 is a worker.
     for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
@@ -2313,10 +2262,11 @@ describe("Auto switches", () => {
     expect(autoPickOptions("auto-high", plain, undefined)).toBeUndefined();
   });
 
-  it("keeps Codex, every Claude login and every Opus or Fable for orchestration", () => {
+  it("keeps Codex and every Claude model for orchestration", () => {
     expect(isAutoOrchestratorOnlyTarget("codex", "gpt-6-luna")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-opus-5-6")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-opus-4-6-thinking")).toBe(true);
+    expect(isAutoOrchestratorOnlyTarget("antigravity", "claude-sonnet-4-6")).toBe(true);
     expect(isAutoOrchestratorOnlyTarget(undefined, "claude-fable-5-2")).toBe(true);
     // Claude workers ran on Claude W without Super (2026-12-04): Super is the only way in.
     expect(isAutoOrchestratorOnlyTarget("claudeAgent", "claude-sonnet-5-6")).toBe(true);

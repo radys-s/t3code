@@ -98,10 +98,10 @@ function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
   return best;
 }
 
-/** Claude models on the Antigravity (Google) subscription: a third Claude pool. */
-const antigravity = (model: string, effort: string): AutoCandidate => ({
+/** Antigravity orchestrates only as Hydrogen: the Claude models it sells are 4.6. */
+const hydrogen = (effort: string): AutoCandidate => ({
   driver: "antigravity",
-  model,
+  model: "gemini-4-hydrogen",
   effort,
 });
 
@@ -115,33 +115,19 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
     // Its own tier, so a thread on Opus returns to Fable once an account has Fable room.
     [fable("high")],
     [claude(OPUS_MODEL, "max")],
-    [
-      codex(ASTRA_FLOOR, "high"),
-      codex("gpt-6-astra", "high"),
-      antigravity("gemini-4-hydrogen", "xhigh"),
-    ],
-    [antigravity("claude-opus-4-6-thinking", "high"), claude(SONNET_MODEL, "high")],
+    [codex(ASTRA_FLOOR, "high"), codex("gpt-6-astra", "high"), hydrogen("xhigh")],
+    [claude(SONNET_MODEL, "high")],
     [codex("gpt-6-luna", "high")],
   ],
   medium: [
-    [
-      claude(OPUS_MODEL, "medium"),
-      codex(ASTRA_FLOOR, "medium"),
-      antigravity("gemini-4-hydrogen", "high"),
-    ],
-    [
-      fable("medium"),
-      claude(SONNET_MODEL, "medium"),
-      codex("gpt-6-astra", "medium"),
-      antigravity("claude-opus-4-6-thinking", "medium"),
-      antigravity("claude-sonnet-4-6", "medium"),
-    ],
+    [claude(OPUS_MODEL, "medium"), codex(ASTRA_FLOOR, "medium"), hydrogen("high")],
+    [fable("medium"), claude(SONNET_MODEL, "medium"), codex("gpt-6-astra", "medium")],
     [codex("gpt-6-luna", "medium")],
   ],
   low: [
     [claude(SONNET_MODEL, "low"), codex("gpt-6-luna", "low")],
     [codex("gpt-6.1-terra", "low")],
-    [antigravity("gemini-4-hydrogen", "low"), antigravity("claude-sonnet-4-6", "low")],
+    [hydrogen("low")],
   ],
 };
 
@@ -968,8 +954,8 @@ export function isAutoStrongWorker(driver: string | undefined, model: string): b
 }
 
 /**
- * A delegate target Auto keeps for orchestration: Codex, every Claude login, and Opus or Fable on
- * any provider. Super opens the strong workers. Fable stays closed: workers would drain the
+ * A delegate target Auto keeps for orchestration: Codex, every Claude login, and Claude models on
+ * any other provider. Super opens the strong workers. Fable stays closed: workers would drain the
  * allowance the orchestrator runs on.
  */
 export function isAutoOrchestratorOnlyTarget(
@@ -979,7 +965,7 @@ export function isAutoOrchestratorOnlyTarget(
 ): boolean {
   if (/fable/i.test(model)) return true;
   if (superMode && isAutoStrongWorker(driver, model)) return false;
-  return driver === "codex" || driver === "claudeAgent" || /opus/i.test(model);
+  return driver === "codex" || driver === "claudeAgent" || /claude|opus/i.test(model);
 }
 
 /**
