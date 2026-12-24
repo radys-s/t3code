@@ -18,6 +18,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -39,12 +40,14 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -2962,6 +2965,63 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+const autoCodex: ServerProvider = {
+  instanceId,
+  driver: adapter.driver,
+  enabled: true,
+  installed: true,
+  version: "test",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "1970-01-01T00:00:00.000Z",
+  models: ["gpt-6.2-astra", "gpt-6-luna"].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
+  usageLimits: {
+    checkedAt: "1970-01-01T00:00:00.000Z",
+    windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 0 }],
+  },
+};
+
+it.effect.each([
+  { saved: "gpt-5.1-codex", ran: "gpt-6.2-astra" },
+  // Astra has room here too, but a model Auto still offers does not change under the thread.
+  { saved: "gpt-6-luna", ran: "gpt-6-luna" },
+])("an agent's message to an Auto thread saved on $saved runs on $ran", ({ saved, ran }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:saved-auto-model");
+    const thread = makeThread(threadId, yield* DateTime.now, {
+      modelSelection: { instanceId, model: saved, options: [{ id: "auto", value: "medium" }] },
+    });
+    yield* projections.apply(threadCreatedEvent("saved-auto-model", thread));
+
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-saved-auto-model"),
+      threadId,
+      messageId: MessageId.make("message:saved-auto-model"),
+      text: "Carry on",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    assert.deepEqual(
+      runs.map((run) => run.modelSelection.model),
+      [ran],
+    );
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(ProviderRegistryMock.layer([autoCodex]))))),
 );
 
 it.effect("refuses a live question answer keyed by an unknown question id", () =>

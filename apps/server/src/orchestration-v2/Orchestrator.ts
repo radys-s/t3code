@@ -104,6 +104,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import {
   isAdaptiveAutoSelection,
   isAutoModelSelection,
+  isRetiredAutoSelection,
   resolveAutoModelSelection,
 } from "@t3tools/shared/autoModel";
 import { autoTurnsToday, isAutoCoolingDown, recordAutoTurn } from "./AutoCooldown.ts";
@@ -20393,16 +20394,18 @@ const withAutoModelRouting = Effect.fn("OrchestratorV2.withAutoModelRouting")(fu
       !isSlashCommand(command);
     const threadId = (command as { readonly threadId?: ThreadId }).threadId;
     const thread =
-      threadId !== undefined &&
-      ((requested !== undefined && AUTO_STICKY_COMMANDS.has(command.type)) ||
-        (requested === undefined && isTaskMessage))
+      threadId !== undefined && AUTO_STICKY_COMMANDS.has(command.type)
         ? ((yield* orchestrator
             .getThreadRecords(threadId, [])
             .pipe(Effect.orElseSucceed(() => null)))?.thread ?? null)
         : null;
     const current = thread?.modelSelection ?? null;
-    const selection =
-      requested ?? (current && isAdaptiveAutoSelection(current) ? current : undefined);
+    // Agents and the server name no model, so a thread saved before Auto dropped its model would
+    // otherwise keep running on it.
+    const reroutes =
+      current !== null &&
+      ((isTaskMessage && isAdaptiveAutoSelection(current)) || isRetiredAutoSelection(current));
+    const selection = requested ?? (reroutes ? current : undefined);
     if (selection === undefined) {
       return { command, turn: undefined };
     }

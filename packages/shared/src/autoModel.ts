@@ -551,6 +551,16 @@ export function routedAutoLevel(selection: ModelSelection | null | undefined) {
   return stampedLevel(selection);
 }
 
+/** True for a routed thread on a model its level no longer offers, so Auto has to pick again. */
+export function isRetiredAutoSelection(selection: ModelSelection): boolean {
+  const level = stampedLevel(selection);
+  return (
+    level !== undefined &&
+    !isCurrentAstra(selection.model) &&
+    !AUTO_TIERS[level].flat().some(({ model }) => model === selection.model)
+  );
+}
+
 /** A routed thread's model as the Auto level it came from, for pickers; others unchanged. */
 export function autoLevelSelection<T extends ModelSelection | null | undefined>(
   selection: T,
