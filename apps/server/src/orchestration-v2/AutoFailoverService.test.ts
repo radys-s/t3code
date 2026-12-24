@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the routing state file through a real temp directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the routing state file through a real temp directory.
 import {
   ProviderInstanceId,
   RunId,
@@ -18,6 +18,7 @@ import {
   clearAutoCooldowns,
   configureAutoRoutingState,
   isAutoCoolingDown,
+  liftResetCooldowns,
   markAutoCooldown,
   recordAutoTurn,
   recordAutoWorkerTurn,
@@ -215,6 +216,79 @@ describe("AutoCooldown", () => {
     // The whole-instance pool benches every pool of that instance.
     markAutoCooldown("antigravity", now + 60_000);
     expect(isAutoCoolingDown("antigravity", "gemini-flash", now)).toBe(true);
+  });
+
+  describe("an account reset before the announced time", () => {
+    const resetsAt = now + 3 * 60 * 60_000;
+    const report = (usedPercent: number, resets: number | undefined, id = "five_hour") =>
+      [
+        {
+          instanceId: "claudeAutoB",
+          driver: "claudeAgent",
+          models: [],
+          usageLimits: {
+            windows: [
+              {
+                id,
+                usedPercent,
+                ...(resets === undefined
+                  ? {}
+                  : { resetsAt: DateTime.formatIso(DateTime.makeUnsafe(resets)) }),
+              },
+            ],
+          },
+        },
+      ] as unknown as Parameters<typeof liftResetCooldowns>[0];
+    const benched = () => isAutoCoolingDown("claudeAutoB", "*", now);
+    const bench = () => {
+      clearAutoCooldowns();
+      markAutoCooldown("claudeAutoB", resetsAt);
+    };
+
+    it("ends the bench once the full window reads empty", () => {
+      bench();
+      liftResetCooldowns(report(100, resetsAt));
+      expect(benched()).toBe(true);
+      liftResetCooldowns(report(0, resetsAt));
+      expect(benched()).toBe(false);
+    });
+
+    it("ends the bench when the window moved on, even if no report showed it full", () => {
+      bench();
+      liftResetCooldowns(report(80, resetsAt));
+      liftResetCooldowns(report(0, undefined));
+      expect(benched()).toBe(false);
+    });
+
+    it("keeps the bench on a report that lags, or lacks the limited window", () => {
+      bench();
+      liftResetCooldowns(report(40, resetsAt));
+      liftResetCooldowns(report(40, resetsAt));
+      expect(benched()).toBe(true);
+      bench();
+      liftResetCooldowns(report(0, now + 5 * 24 * 60 * 60_000, "seven_day"));
+      liftResetCooldowns(report(0, undefined, "seven_day"));
+      expect(benched()).toBe(true);
+    });
+
+    it("still recognises the reset after a server restart", () => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "auto-routing-"));
+      const file = NodePath.join(dir, "auto-routing.json");
+      try {
+        clearAutoCooldowns();
+        configureAutoRoutingState(file, now);
+        markAutoCooldown("claudeAutoB", resetsAt);
+        liftResetCooldowns(report(100, resetsAt));
+        clearAutoCooldowns();
+        configureAutoRoutingState(file, now);
+        expect(benched()).toBe(true);
+        liftResetCooldowns(report(0, resetsAt));
+        expect(benched()).toBe(false);
+      } finally {
+        clearAutoCooldowns();
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   it("counts today's turns per instance and pool", () => {

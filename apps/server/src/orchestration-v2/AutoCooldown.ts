@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Auto routing state is read and saved synchronously from plain functions called inside the router.
+// oxlint-disable effecttsgo/node-builtin-import -- Auto routing state is read and saved synchronously from plain functions called inside the router.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -16,7 +16,14 @@ import * as DateTime from "effect/DateTime";
  * per instance and pool (Antigravity balancing and daily budget). Saved to a JSON file so a
  * restart does not route straight back into an account that is out for the week.
  */
-const cooldowns = new Map<string, number>();
+interface Cooldown {
+  readonly until: number;
+  /** The usage window whose reset this bench waits for, once a report has shown it. */
+  readonly windowId?: string;
+  /** A report showed that window full, so a later low reading means it was reset. */
+  readonly seenFull?: boolean;
+}
+const cooldowns = new Map<string, Cooldown>();
 /** Sorted by time; only turns since local midnight are kept, as only those are read. */
 let turns: Array<{ readonly key: string; readonly at: number }> = [];
 let statePath: string | undefined;
@@ -46,6 +53,19 @@ function save(): void {
   }
 }
 
+/** Files written before benches tracked their window hold a bare end time. */
+function savedCooldown(value: unknown): Cooldown | undefined {
+  if (typeof value === "number") return { until: value };
+  if (typeof value !== "object" || value === null) return undefined;
+  const { until, windowId, seenFull } = value as Record<string, unknown>;
+  if (typeof until !== "number") return undefined;
+  return {
+    until,
+    ...(typeof windowId === "string" ? { windowId } : {}),
+    ...(seenFull === true ? { seenFull } : {}),
+  };
+}
+
 /** Merges saved state from `path` into memory and saves there from now on. */
 export function configureAutoRoutingState(path: string, nowMs: number): void {
   if (statePath === path) return;
@@ -55,9 +75,10 @@ export function configureAutoRoutingState(path: string, nowMs: number): void {
       cooldowns?: Record<string, unknown>;
       turns?: Array<{ key?: unknown; at?: unknown }>;
     };
-    for (const [k, until] of Object.entries(data.cooldowns ?? {})) {
-      if (typeof until === "number" && until > nowMs && until > (cooldowns.get(k) ?? 0)) {
-        cooldowns.set(k, until);
+    for (const [k, value] of Object.entries(data.cooldowns ?? {})) {
+      const saved = savedCooldown(value);
+      if (saved && saved.until > nowMs && saved.until > (cooldowns.get(k)?.until ?? 0)) {
+        cooldowns.set(k, saved);
       }
     }
     const seen = new Set(turns.map((t) => `${t.key}@${t.at}`));
@@ -75,8 +96,8 @@ export function configureAutoRoutingState(path: string, nowMs: number): void {
 /** Benches `pool` of `instanceId` until `untilMs`; "*" benches the whole instance. */
 export function markAutoCooldown(instanceId: string, untilMs: number, pool = "*"): void {
   const k = key(instanceId, pool);
-  if (untilMs > (cooldowns.get(k) ?? 0)) {
-    cooldowns.set(k, untilMs);
+  if (untilMs > (cooldowns.get(k)?.until ?? 0)) {
+    cooldowns.set(k, { until: untilMs });
     save();
   }
 }
@@ -85,7 +106,7 @@ export function isAutoCoolingDown(instanceId: string, pool: string, nowMs: numbe
   let expired = false;
   let cooling = false;
   for (const k of new Set([key(instanceId, "*"), key(instanceId, pool)])) {
-    const until = cooldowns.get(k);
+    const until = cooldowns.get(k)?.until;
     if (until === undefined) continue;
     if (until > nowMs) cooling = true;
     else {
@@ -95,6 +116,47 @@ export function isAutoCoolingDown(instanceId: string, pool: string, nowMs: numbe
   }
   if (expired) save();
   return cooling;
+}
+
+/** Reports round reset times differently, so a bench and its window match within this. */
+const SAME_RESET_MS = 5 * 60_000;
+const FULL_PERCENT = 90;
+const EMPTIED_PERCENT = 50;
+
+/**
+ * Ends a bench early when its account was reset before the announced time (a reset credit, or the
+ * provider resetting everyone). Only the window the bench waits for counts, and only once a report
+ * has shown it: a report that lags behind the limit, or lacks that window, proves nothing.
+ */
+export function liftResetCooldowns(providers: ReadonlyArray<ServerProvider>): void {
+  let changed = false;
+  for (const provider of providers) {
+    const windows = provider.usageLimits?.windows ?? [];
+    for (const [k, bench] of cooldowns) {
+      if (!k.startsWith(key(provider.instanceId, ""))) continue;
+      const waitsFor = (w: ServerProviderUsageWindow) =>
+        w.resetsAt !== undefined && Math.abs(Date.parse(w.resetsAt) - bench.until) <= SAME_RESET_MS;
+      const window =
+        bench.windowId === undefined
+          ? windows.find((w) => !w.id.startsWith(AUTO_WINDOW_ID_PREFIX) && waitsFor(w))
+          : windows.find((w) => w.id === bench.windowId);
+      if (window === undefined) continue;
+      if (
+        bench.windowId !== undefined &&
+        window.usedPercent < EMPTIED_PERCENT &&
+        (bench.seenFull === true || !waitsFor(window))
+      ) {
+        cooldowns.delete(k);
+        changed = true;
+        continue;
+      }
+      const seenFull = bench.seenFull === true || window.usedPercent >= FULL_PERCENT;
+      if (bench.windowId === window.id && (bench.seenFull === true) === seenFull) continue;
+      cooldowns.set(k, { until: bench.until, windowId: window.id, ...(seenFull && { seenFull }) });
+      changed = true;
+    }
+  }
+  if (changed) save();
 }
 
 /** Records one Auto turn sent to `pool` of `instanceId`. */
@@ -139,8 +201,8 @@ const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 /** Until when `pool` of `instanceId` is benched, or undefined. */
 function cooldownUntil(instanceId: string, pool: string, nowMs: number): number | undefined {
   const until = Math.max(
-    cooldowns.get(key(instanceId, pool)) ?? 0,
-    cooldowns.get(key(instanceId, "*")) ?? 0,
+    cooldowns.get(key(instanceId, pool))?.until ?? 0,
+    cooldowns.get(key(instanceId, "*"))?.until ?? 0,
   );
   return until > nowMs ? until : undefined;
 }

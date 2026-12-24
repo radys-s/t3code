@@ -22,7 +22,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { autoWorkerBench, type WorkerFailureFacts, workerBench } from "./AutoWorkerBench.ts";
-import { configureAutoRoutingState, markAutoCooldown } from "./AutoCooldown.ts";
+import { configureAutoRoutingState, liftResetCooldowns, markAutoCooldown } from "./AutoCooldown.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as WorkerModelFallbackService from "./WorkerModelFallbackService.ts";
 
@@ -253,6 +253,7 @@ export const make = Effect.gen(function* () {
             )
           : "*";
       markAutoCooldown(plan.failedInstanceId, plan.cooldownUntilMs, pool);
+      liftResetCooldowns(providers);
       // The same switch as resuming at reset: off means T3 sends nothing on its own.
       if (!(yield* settings.getSettings).autoResumeLimitedThreads) return;
       const threadHistory = history.get(threadId) ?? [];
@@ -282,6 +283,14 @@ export const make = Effect.gen(function* () {
 
   const start = Effect.fn("AutoFailoverService.start")(function* () {
     const pending = yield* FiberMap.make<ThreadId>();
+    if (Option.isSome(registry)) {
+      liftResetCooldowns(yield* registry.value.getProviders);
+      yield* forkParked(
+        Stream.runForEach(registry.value.streamChanges, (providers) =>
+          Effect.sync(() => liftResetCooldowns(providers)),
+        ),
+      );
+    }
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
         if (event.type !== "run.updated") return Effect.void;
