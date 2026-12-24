@@ -59,7 +59,7 @@ describe("pending context handoff", () => {
     const autoB = ProviderInstanceId.make("claudeAutoB");
     const onAutoB = {
       ...projection,
-      runs: [{ ...projection.runs[0]!, ...run("source", 1, autoB, "claude-sonnet-5-5") }],
+      runs: [{ ...projection.runs[0]!, ...run("source", 1, autoB, "claude-sonnet-5-6") }],
     } as unknown as OrchestrationV2ThreadProjection;
     const claude = (instanceId: ProviderInstanceId, usedPercent: number) =>
       ({
@@ -69,7 +69,7 @@ describe("pending context handoff", () => {
         installed: true,
         status: "ready",
         auth: { status: "authenticated" },
-        models: [{ slug: "claude-sonnet-5-5", capabilities: { optionDescriptors: [] } }],
+        models: [{ slug: "claude-sonnet-5-6", capabilities: { optionDescriptors: [] } }],
         usageLimits: {
           windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent }],
         },
@@ -82,7 +82,7 @@ describe("pending context handoff", () => {
     // Past 90% Auto moves the thread to the other account, so the handoff is real.
     expect(
       resolvePendingHandoff(onAutoB, autoLow, [claude(to, 0), claude(autoB, 95)], now)?.to,
-    ).toMatchObject({ instanceId: to, model: "claude-sonnet-5-5" });
+    ).toMatchObject({ instanceId: to, model: "claude-sonnet-5-6" });
   });
 
   it("is none for a fresh session until its run starts", () => {
