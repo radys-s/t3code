@@ -98,7 +98,7 @@ function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
   return best;
 }
 
-/** Antigravity orchestrates only as Hydrogen: the Claude models it sells are 4.6. */
+/** Antigravity orchestrates only as Hydrogen: the Claude models it sells are older than 5.6. */
 const hydrogen = (effort: string): AutoCandidate => ({
   driver: "antigravity",
   model: "gemini-4-hydrogen",
