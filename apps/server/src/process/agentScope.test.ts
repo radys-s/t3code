@@ -22,7 +22,7 @@ import * as ProviderProcesses from "./providerProcesses.ts";
 import { classifyScope, make, ownedAgentSlice, type ScopeState } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
-const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3, swapKb: 2 * 1024 ** 2 }));
+const memory = vi.hoisted(() => ({ total: 16 * 1024 ** 3 }));
 vi.mock("node:os", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:os")>()),
   totalmem: () => memory.total,
@@ -134,9 +134,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
         readFileString: (path, encoding) =>
-          path === "/proc/meminfo"
-            ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
-            : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+          fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
@@ -355,8 +353,9 @@ describe("AgentScope service", () => {
             "set-property",
             "--runtime",
             "app-t3code-agents.slice",
-            expect.stringMatching(/^MemoryHigh=\d+$/),
+            "MemoryHigh=infinity",
             expect.stringMatching(/^MemoryMax=\d+$/),
+            `MemorySwapMax=${4 * GiB}`,
           ],
           [
             "--user",
@@ -372,9 +371,8 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.effect("follows a live memory or swap change at the next launch", () => {
+  it.effect("follows a live memory change at the next launch", () => {
     memory.total = 16 * GiB;
-    memory.swapKb = 2 * 1024 ** 2;
     return withFakeSystemd(({ scope, calls, failingVerbs }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
@@ -386,7 +384,9 @@ describe("AgentScope service", () => {
             .map((args) => args.slice(4));
         yield* launch;
         yield* launch;
-        expect(memoryLimits()).toEqual([[`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`]]);
+        expect(memoryLimits()).toEqual([
+          ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`, `MemorySwapMax=${4 * GiB}`],
+        ]);
 
         // A VM balloon or `pct set --memory` grows RAM while the server keeps running.
         memory.total = 22 * GiB;
@@ -396,19 +396,13 @@ describe("AgentScope service", () => {
         failingVerbs.delete("set-property");
         yield* launch;
         yield* launch;
-        const grown = [`MemoryHigh=${16 * GiB}`, `MemoryMax=${18 * GiB}`];
+        const grown = ["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`, `MemorySwapMax=${4 * GiB}`];
         expect(memoryLimits()).toEqual([
-          [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
+          ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`, `MemorySwapMax=${4 * GiB}`],
           grown,
           grown,
           grown,
         ]);
-
-        // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
-        memory.swapKb = 0;
-        yield* launch;
-        expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
-        memory.swapKb = 2 * 1024 ** 2;
       }),
     );
   });
