@@ -39,14 +39,15 @@ export function ownedAgentSlice(stateDir: string): string {
 const GiB = 1024 ** 3;
 
 /**
- * Agents leave about 6 GB free before throttling and 4 GB before an OOM kill (at
- * least half and three quarters of RAM go to agents) so the server and sshd keep
- * working. Without swap, MemoryHigh stalls every agent and never reaches the kill.
+ * Agents are killed 4 GB before RAM runs out (at least three quarters of RAM go to
+ * agents) so the server and sshd keep working. No MemoryHigh: it throttles every agent
+ * instead of killing the one that grew, for as long as there is swap to fill. The swap
+ * cap brings that kill within seconds.
  */
-function agentSliceMemoryLimits(totalBytes: number, hasSwap: boolean) {
+function agentSliceMemoryLimits(totalBytes: number) {
   return {
-    high: hasSwap ? Math.max(totalBytes - 6 * GiB, Math.floor(totalBytes / 2)) : "infinity",
     max: Math.max(totalBytes - 4 * GiB, Math.floor(totalBytes * 0.75)),
+    swapMax: 4 * GiB,
   };
 }
 
@@ -269,23 +270,17 @@ export const make = Effect.gen(function* () {
       });
       // VMs and containers can resize RAM live, so each launch re-checks the total
       // the limits came from. A failed update is retried by the next launch.
-      // An unreadable meminfo keeps the throttle, as before swap was checked.
-      const readHasSwap = fileSystem.readFileString("/proc/meminfo").pipe(
-        Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
-        Effect.orElseSucceed(() => true),
-      );
       let appliedTotal: number | undefined;
-      let appliedHasSwap: boolean | undefined;
       const memoryLimitsLock = yield* Semaphore.make(1);
       const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
           const total = totalMemoryBytes();
-          const hasSwap = yield* readHasSwap;
-          if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-          const limits = agentSliceMemoryLimits(total, hasSwap);
+          if (total === appliedTotal) return;
+          const limits = agentSliceMemoryLimits(total);
           const applied = yield* setProperties(AGENT_SLICE, [
-            `MemoryHigh=${limits.high}`,
+            "MemoryHigh=infinity",
             `MemoryMax=${limits.max}`,
+            `MemorySwapMax=${limits.swapMax}`,
           ]);
           if (!applied) return;
           if (appliedTotal !== undefined) {
@@ -297,14 +292,13 @@ export const make = Effect.gen(function* () {
             });
           }
           appliedTotal = total;
-          appliedHasSwap = hasSwap;
         }),
       );
       yield* applyMemoryLimits;
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
+        ...agentSliceMemoryLimits(totalMemoryBytes()),
         oomPolicy: supportsOomPolicy,
       });
       return {
