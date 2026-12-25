@@ -364,7 +364,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       });
       assert.equal((yield* projections.getThreadShell(namesHere))?.delegatedFrom, undefined);
 
-      // A thread here that launches one is its parent, whatever parent it names.
+      // A thread here launches a full top-level thread with no parent, whatever parent it names.
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const launcher = ThreadId.make("thread:launcher");
       yield* orchestrator.dispatch({
@@ -393,11 +393,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         creationSource: "web",
       });
       const worker = yield* launch(threadScope(launcher), "Worker", { delegatedFrom });
-      assert.deepEqual((yield* projections.getThreadShell(worker))?.delegatedFrom, {
-        environmentId: "environment:box",
-        threadId: launcher,
-        title: "Launcher",
-      });
+      assert.equal((yield* projections.getThreadShell(worker))?.delegatedFrom, undefined);
     }),
   );
 
