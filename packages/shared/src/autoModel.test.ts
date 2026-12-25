@@ -879,6 +879,31 @@ describe("resolveAutoModelSelection", () => {
         current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" },
       }),
     ).toMatchObject({ sticky: false, selection: { model: "gpt-6.3-astra" } });
+    // A hand-added Astra says nothing about the plan: a lapsed one lists only Luna, and every turn
+    // on the custom entry failed.
+    const listed = other("codex", "codex", ["gpt-6-luna"], "reasoningEffort");
+    const lapsed: ServerProvider = {
+      ...listed,
+      models: [
+        ...listed.models,
+        ...["gpt-6.2-astra", "gpt-6.3-astra"].map((slug) => ({
+          ...listed.models[0]!,
+          slug,
+          name: slug,
+          isCustom: true,
+        })),
+      ],
+    };
+    for (const level of ["high", "medium"]) {
+      expect(
+        resolveAutoModelSelection({
+          selection: auto(level),
+          providers: [...claudeOut, lapsed],
+          now,
+          current: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.3-astra" },
+        }),
+      ).toMatchObject({ sticky: false, selection: { model: "gpt-6-luna" } });
+    }
     expect(isAutoStrongWorker("codex", "gpt-6.3-astra")).toBe(true);
     expect(isAutoStrongWorker("codex", "gpt-6-astra")).toBe(false);
     const sols = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"];

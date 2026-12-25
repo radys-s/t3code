@@ -89,7 +89,8 @@ function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
   let best = ASTRA_FLOOR;
   for (const provider of providers) {
     if (provider.driver !== "codex") continue;
-    for (const { slug } of provider.models) {
+    for (const { slug, isCustom } of provider.models) {
+      if (isCustom) continue;
       if (isCurrentAstra(slug) && compareVersions(astraVersion(slug)!, astraVersion(best)!) > 0) {
         best = slug;
       }
@@ -799,6 +800,16 @@ function hasOwnAllowance(provider: ServerProvider, model: string): boolean {
   );
 }
 
+/**
+ * Codex lists what the ChatGPT plan includes. A model that is there only because the user added it
+ * by hand may be one the plan refuses, so it stays a manual pick.
+ */
+function offersModel(provider: ServerProvider, model: string): boolean {
+  return provider.models.some(
+    (entry) => entry.slug === model && !(provider.driver === "codex" && entry.isCustom),
+  );
+}
+
 function usable(provider: ServerProvider, model: string, now: number): boolean {
   return (
     provider.enabled &&
@@ -807,7 +818,7 @@ function usable(provider: ServerProvider, model: string, now: number): boolean {
     isProviderAvailable(provider) &&
     // The server refuses every session on a runtime the manifest rates broken.
     provider.compatibilityAdvisory?.status !== "broken" &&
-    provider.models.some((entry) => entry.slug === model) &&
+    offersModel(provider, model) &&
     exhaustedUsageWindow(provider, now, model) === undefined
   );
 }
