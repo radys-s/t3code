@@ -1,7 +1,14 @@
-import type { RunId, ScopedThreadRef, ThreadLinkedPullRequest } from "@t3tools/contracts";
+import type {
+  RunId,
+  ScopedThreadRef,
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useRef } from "react";
 import { useDiffPanelStore } from "../diffPanelStore";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { pullRequestLinkPanelTarget } from "../lib/openPullRequestLink";
 import {
   selectActiveRightPanelSurface,
   pullRequestSurface,
@@ -9,6 +16,7 @@ import {
 } from "../rightPanelStore";
 import type { TurnDiffSummary } from "../types";
 import {
+  newlyLinkedPullRequest,
   observeProactivePanelUserChoice,
   resolveProactiveTurnDiffAction,
   shouldOpenProactivePullRequest,
@@ -42,7 +50,7 @@ export function useProactivePanels(input: {
   readonly pullRequestsCapabilityKnown: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
-  readonly visiblePullRequestCount: number;
+  readonly visiblePullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }) {
   const {
@@ -61,9 +69,11 @@ export function useProactivePanels(input: {
     pullRequestsCapabilityKnown,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
-    visiblePullRequestCount,
+    visiblePullRequests,
     onDiffPanelOpen,
   } = input;
+  const visiblePullRequestCount = visiblePullRequests.length;
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const proactivePanelObservationRef = useRef<ReturnType<
     typeof observeProactivePanelUserChoice
   > | null>(null);
@@ -119,8 +129,38 @@ export function useProactivePanels(input: {
       ...observation,
       targetKey: shouldDeferLink ? (previousTargetKey ?? null) : proactivePullRequestsKey,
     };
+    // The PR an agent just linked opens on its own detail, not on the list of all links.
+    const newlyLinked =
+      eligibleLink && pullRequestsCapabilityKnown && supportsPullRequests
+        ? newlyLinkedPullRequest(previousTargetKey, visiblePullRequests)
+        : null;
+    const newlyLinkedTarget =
+      newlyLinked === null
+        ? null
+        : pullRequestLinkPanelTarget({
+            url: newlyLinked.url,
+            environmentId: threadRef.environmentId,
+            primaryEnvironmentId,
+            lendHostProject: true,
+          });
     if (eligibleLink && pullRequestsCapabilityKnown) {
-      if (
+      if (!followSelectedPullRequest && newlyLinked !== null && newlyLinkedTarget !== null) {
+        const { project, host, repository, number } = newlyLinkedTarget;
+        panels.openProactive(
+          threadRef,
+          pullRequestSurface({
+            ...(project.environmentId === threadRef.environmentId
+              ? {}
+              : { environmentId: project.environmentId }),
+            projectId: project.id,
+            ...(host === undefined ? {} : { host }),
+            repository,
+            number,
+            url: newlyLinked.url,
+          }),
+          userActionRevision,
+        );
+      } else if (
         !followSelectedPullRequest &&
         pullRequestsSurfaceAvailable &&
         (visiblePullRequestCount > 1 || !hasLinkedPullRequestDetail || !supportsPullRequests)
@@ -200,6 +240,7 @@ export function useProactivePanels(input: {
     proactivePanelsEnabledSetting,
     proactivePullRequestsKey,
     pullRequestsCapabilityKnown,
+    primaryEnvironmentId,
     pullRequestsSurfaceAvailable,
     supportsPullRequests,
     threadDetailLoading,
@@ -207,5 +248,6 @@ export function useProactivePanels(input: {
     threadRef,
     turnDiffSummaries,
     visiblePullRequestCount,
+    visiblePullRequests,
   ]);
 }

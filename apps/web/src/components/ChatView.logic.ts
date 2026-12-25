@@ -46,6 +46,7 @@ import {
   type ResponseContextRecord,
   type ThreadId,
   type ThreadLinkedPullRequest,
+  type ThreadPullRequestLink,
   type RunId,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
@@ -178,6 +179,50 @@ export function shouldOpenProactivePullRequest(
   targetKey: string | null,
 ): boolean {
   return targetKey !== null && targetKey !== previousTargetKey;
+}
+
+type ThreadPullRequestKeyFields = Pick<ThreadPullRequestLink, "host" | "repository" | "number"> &
+  Partial<Pick<ThreadPullRequestLink, "linkedAt" | "presentedAt">>;
+
+/** When the request was last handed to the user: its first link, or an agent's re-link. */
+const presentedAtOf = (link: ThreadPullRequestKeyFields) => link.presentedAt ?? link.linkedAt ?? "";
+
+const threadPullRequestKeyEntry = (link: ThreadPullRequestKeyFields) =>
+  JSON.stringify([link.host, link.repository.toLowerCase(), link.number, presentedAtOf(link)]);
+
+/** The proactive-panel key of a thread's linked pull requests; order does not matter. */
+export function threadPullRequestsKey(links: ReadonlyArray<ThreadPullRequestKeyFields>): string {
+  return JSON.stringify(links.map(threadPullRequestKeyEntry).toSorted());
+}
+
+/**
+ * The pull request linked since `previousKey` was observed, newest first, so a panel can
+ * show the one an agent just handed over instead of the whole list. Null on first sight
+ * of a thread (`undefined`) and for keys not made by threadPullRequestsKey.
+ */
+export function newlyLinkedPullRequest<
+  Link extends ThreadPullRequestKeyFields & { linkedAt: string },
+>(previousKey: string | null | undefined, links: ReadonlyArray<Link>): Link | null {
+  if (previousKey === undefined) return null;
+  let previous: ReadonlySet<unknown> = new Set();
+  if (previousKey !== null) {
+    try {
+      const parsed: unknown = JSON.parse(previousKey);
+      if (!Array.isArray(parsed) || !parsed.every((entry) => typeof entry === "string")) {
+        return null;
+      }
+      previous = new Set(parsed);
+    } catch {
+      return null;
+    }
+  }
+  let newest: Link | null = null;
+  for (const link of links) {
+    if (previous.has(threadPullRequestKeyEntry(link))) continue;
+    if (newest === null || Date.parse(presentedAtOf(link)) > Date.parse(presentedAtOf(newest)))
+      newest = link;
+  }
+  return newest;
 }
 
 interface ProactivePanelObservation {

@@ -46,7 +46,11 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
-import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "./tools.ts";
+import {
+  CHILD_PULL_REQUEST_REPORT_NEXT,
+  PULL_REQUEST_PANEL_NEXT,
+  PullRequestsToolkit,
+} from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -290,6 +294,7 @@ describe("pull request toolkit handlers", () => {
         number: 123,
         url: "https://github.com/T3Tools/T3Code/pull/123/files",
         alreadyLinked: false,
+        next: PULL_REQUEST_PANEL_NEXT,
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         {
@@ -418,6 +423,7 @@ describe("pull request toolkit handlers", () => {
         number: 123,
         url: supplied,
         alreadyLinked: false,
+        next: PULL_REQUEST_PANEL_NEXT,
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.link", number: 123, url: supplied },
@@ -508,8 +514,10 @@ describe("pull request toolkit handlers", () => {
         alreadyLinked: [{ host: "github.com", repository: "t3tools/t3code", numbers: [1] }],
         linkedCount: 3,
         invalidUrls: ["https://example.com/not-a-pr"],
+        next: PULL_REQUEST_PANEL_NEXT,
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", number: 1, source: "agent" },
         { type: "thread.pull-request.link", number: 2, source: "agent" },
         { type: "thread.pull-request.link", number: 3, source: "agent" },
       ]);
