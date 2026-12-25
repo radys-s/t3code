@@ -1,11 +1,11 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import type { AppSymbolName } from "../components/ui/AppSymbol";
 
 export type ProjectIconGlyph =
   | { readonly kind: "emoji"; readonly emoji: string }
+  | { readonly kind: "folder"; readonly color: ProjectIconColor }
   | { readonly kind: "monogram"; readonly text: string; readonly color: ProjectIconColor };
 
 /** Hermes lacks Intl.Segmenter; fold combining marks into base characters instead. */
@@ -13,7 +13,7 @@ export function countGlyphs(text: string): number {
   return Array.from(text.replace(/\p{M}/gu, "")).length;
 }
 
-function projectMonogramColor(projectName: string): ProjectIconColor {
+export function projectAutoColor(projectName: string): ProjectIconColor {
   // Same mapping as en-US, but Hermes on Android routes the locale-aware call through Java (~5 ms each).
   const seed = projectName.normalize("NFKC").trim().toLowerCase() || "project";
   let index = 0;
@@ -23,18 +23,8 @@ function projectMonogramColor(projectName: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
-export function projectAutoMonogram(projectTitle: string): ProjectIconGlyph | null {
-  if (!projectTitle.trim()) return null;
-  return {
-    kind: "monogram",
-    text: projectMonogram(projectTitle),
-    color: projectMonogramColor(projectTitle),
-  };
-}
-
 export function resolveProjectIconGlyph(
   projectIcon: ProjectIconOverride | null | undefined,
-  projectTitle: string,
 ): ProjectIconGlyph | null {
   switch (projectIcon?.kind) {
     case "emoji":
@@ -42,7 +32,7 @@ export function resolveProjectIconGlyph(
     case "monogram":
       return { kind: "monogram", text: projectIcon.text, color: projectIcon.color };
     case "lucide":
-      return { kind: "monogram", text: projectMonogram(projectTitle), color: projectIcon.color };
+      return { kind: "folder", color: projectIcon.color };
     case undefined:
       return null;
   }
@@ -76,12 +66,12 @@ export function resolveProjectChipIcon<Project extends ProjectChipIconSource>(
 ): ProjectChipIcon | null {
   if (isScratchProject(project, scratchWorkspaceRoot)) return null;
   for (const source of [project, ...fallbacks]) {
-    const glyph = resolveProjectIconGlyph(source.projectIcon, project.title);
+    const glyph = resolveProjectIconGlyph(source.projectIcon);
     if (glyph) return glyph;
     const url = faviconUrl(source);
     if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
   }
-  return projectAutoMonogram(project.title);
+  return project.title.trim() ? { kind: "folder", color: projectAutoColor(project.title) } : null;
 }
 
 const PROJECT_ICON_COLOR_CLASSES: Record<

@@ -26,6 +26,30 @@ vi.mock(import("../state/assets"), () => ({
   refreshProjectFaviconUrl: () => state.refresh(),
 }));
 
+it("shows a folder, not initials, for a project without an icon", async () => {
+  const registry = AtomRegistry.make();
+  state.favicon = Atom.make(() => null);
+  try {
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <ProjectFavicon
+          project={{
+            environmentId: EnvironmentId.make("test"),
+            workspaceRoot: "/project",
+            title: "Project",
+            faviconPath: null,
+            projectIcon: null,
+          }}
+        />
+      </RegistryContext>,
+    );
+    expect(screen.container.querySelector('[data-slot="project-folder"] svg')).not.toBeNull();
+    expect(screen.container.textContent).toBe("");
+  } finally {
+    registry.dispose();
+  }
+});
+
 it("asks for a new URL when a remote icon's URL stops loading", async () => {
   const registry = AtomRegistry.make();
   const favicon = Atom.make<string | null>("http://127.0.0.1:9/api/assets/expired/favicon.svg");

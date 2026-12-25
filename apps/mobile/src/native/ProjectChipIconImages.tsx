@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
-import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
+import Svg, { parse, Path, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
@@ -23,6 +23,9 @@ import {
 } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
+const FOLDER_VIEW_BOX = 24;
+const FOLDER_PATH =
+  "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z";
 
 type TileSource =
   | ProjectIconGlyph
@@ -188,8 +191,17 @@ function GlyphTile(props: { readonly glyph: ProjectIconGlyph }) {
     <Text x={TILE_SIZE / 2} y={TILE_SIZE * 0.8} textAnchor="middle" fontSize={TILE_SIZE * 0.8}>
       {props.glyph.emoji}
     </Text>
+  ) : props.glyph.kind === "folder" ? (
+    <FolderTile color={props.glyph.color} />
   ) : (
     <MonogramTile text={props.glyph.text} color={props.glyph.color} />
+  );
+}
+
+function FolderTile(props: { readonly color: ProjectIconColor }) {
+  const foreground = useResolveClassNames(projectIconColorClassNames(props.color).text);
+  return (
+    <Path d={FOLDER_PATH} scale={TILE_SIZE / FOLDER_VIEW_BOX} fill={String(foreground.color)} />
   );
 }
 

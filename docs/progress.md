@@ -801,3 +801,14 @@ geo-blocked that day, so the concurrency review was done by the lead. An end-to-
 test is parked (its OpenCode transcript does not match yet).
 
 **Next.** Rebuild the AppImage; watch the logs for "worker model fallback" on a real limit.
+
+## 2026-12-25: Projects without an icon show a folder, not letters
+
+Tomáš found the generated one- and two-letter project tiles ugly, in the app and at the top of
+READMEs. New named projects no longer get a generated `assets/icon.svg` or a README image, and a
+project without an icon or favicon shows a folder in the color its name already had. Mobile also
+turned a picked Lucide icon into letters; it now shows a folder in the picked color, because the
+app ships no Lucide glyphs. Monograms remain only as something the user picks by hand. Checked with
+unit and browser tests and a screenshot of the web icons; not yet seen on a phone.
+
+**Next.** Install the rebuilt app.

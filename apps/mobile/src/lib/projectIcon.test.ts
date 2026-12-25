@@ -29,6 +29,13 @@ describe("resolveProjectChipIcon", () => {
         null,
         favicon,
       ),
-    ).toEqual({ kind: "monogram", text: "LP", color: "emerald" });
+    ).toEqual({ kind: "folder", color: "emerald" });
+  });
+
+  it("falls back to a folder in the title's color", () => {
+    expect(resolveProjectChipIcon(project("Auto Monogram"), null, () => null)).toEqual({
+      kind: "folder",
+      color: "lime",
+    });
   });
 });

@@ -230,9 +230,18 @@ function ProjectFaviconFallback({
   readonly projectName?: string | undefined;
 }) {
   if (projectName && projectName.trim().length > 0) {
-    const identity = deriveProjectIdentity(projectName);
     return (
-      <ProjectMonogram text={identity.monogram} color={identity.color} className={className} />
+      <span
+        aria-hidden="true"
+        data-slot="project-folder"
+        className={cn(
+          "inline-flex size-3.5 shrink-0 items-center justify-center",
+          projectIconColorClassName(deriveProjectIdentity(projectName).color),
+          className,
+        )}
+      >
+        <Icon className="size-full text-inherit" />
+      </span>
     );
   }
 
