@@ -108,6 +108,17 @@ describe("autoFailoverPlan", () => {
     expect(plan(lapsed)?.modelLimit).toBe(false);
   });
 
+  it("moves a thread off a Codex login whose ChatGPT plan lost the model", () => {
+    const lapsed = shell({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "modelNotFound",
+      lastError:
+        "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.",
+    });
+    expect(plan(lapsed)?.cooldownUntilMs).toBe(now + 30 * 60_000);
+    expect(plan(lapsed)?.modelLimit).toBe(false);
+  });
+
   it("marks only a usage limit as a per-model limit", () => {
     expect(plan(shell())?.modelLimit).toBe(true);
     expect(

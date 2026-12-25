@@ -35,8 +35,9 @@ const CAPACITY_CODES: ReadonlySet<string> = new Set([
   "api_error_529",
   "overloaded_error",
 ]);
-/** A cancelled or unpaid Claude plan: its token still looks valid, but every turn fails. */
-const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;
+/** A cancelled or unpaid plan: the login still looks valid, but turns on its paid models fail. */
+const LAPSED_PLAN_ERROR =
+  /can.t use your Claude subscription|model is not supported when using Codex with a ChatGPT account/i;
 /** A limit without a reported reset benches the instance this long. */
 const LIMIT_COOLDOWN_MS = 30 * 60_000;
 /** No capacity is usually short-lived. */

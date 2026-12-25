@@ -812,3 +812,21 @@ app ships no Lucide glyphs. Monograms remain only as something the user picks by
 unit and browser tests and a screenshot of the web icons; not yet seen on a phone.
 
 **Next.** Install the rebuilt app.
+
+## 2026-12-25: Auto stops using Codex models the ChatGPT plan no longer has
+
+**Why.** The ChatGPT plan ended on 2026-12-23 and Codex went back to listing only Luna. Auto Medium
+still sent threads to `gpt-6.3-astra`, and every message failed with "model is not supported when
+using Codex with a ChatGPT account". The model was still in T3's list because it had been added by
+hand on 2026-12-12, a day before the Codex catalog caught up, and Auto treated that entry as proof
+the plan includes it. Failover knew the lapsed-plan error only for Claude, so nothing moved the
+thread or benched the login.
+
+**What.** Auto ignores hand-added Codex models; they stay available as a manual pick. The Codex
+error now benches the login for 30 minutes and moves the thread on, like a lapsed Claude plan. That
+covers the time before Codex refreshes its list.
+
+**Proof.** Both new tests fail without the fix. Replaying the router on the live provider state:
+Medium went to `gpt-6.3-astra` before and goes to Opus on Claude W now.
+
+**Trade-off.** A new Astra is used once the catalog lists it, not on release day.
