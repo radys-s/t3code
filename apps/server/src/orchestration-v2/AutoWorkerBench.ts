@@ -25,7 +25,9 @@ const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;
 /** The provider cannot serve the model at all: removed, or refused by the account's data policy. */
 const UNROUTABLE_MODEL_ERROR =
   /\b0 endpoints out of\b|\bNo endpoints\b|\bModel (?:(?:is )?unavailable|is not available in your country)\b/i;
-/** Neither heals within minutes, and each retry costs the orchestrator a failed worker. */
+/** The model refused an effort its catalog entry offers, so each pick of it fails the same way. */
+const UNSUPPORTED_EFFORT_ERROR = /\bUnexpected reasoning effort\b/i;
+/** None heals within minutes, and each retry costs the orchestrator a failed worker. */
 const UNROUTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 /** A limit without a reported reset benches the instance this long. */
 const LIMIT_COOLDOWN_MS = 30 * 60_000;
@@ -58,7 +60,9 @@ export function workerBench(input: {
   const error = failure.error ?? "";
   const limited = failure.errorClass === "usage_limit" || LAPSED_PLAN_ERROR.test(error);
   if (!limited && !CAPACITY_CODES.has(failure.errorCode ?? "")) {
-    return failure.errorCode === "provider.no-route" || UNROUTABLE_MODEL_ERROR.test(error)
+    return failure.errorCode === "provider.no-route" ||
+      UNROUTABLE_MODEL_ERROR.test(error) ||
+      UNSUPPORTED_EFFORT_ERROR.test(error)
       ? { untilMs: nowMs + UNROUTABLE_COOLDOWN_MS, pool: model }
       : null;
   }

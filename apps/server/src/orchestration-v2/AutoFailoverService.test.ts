@@ -488,6 +488,20 @@ describe("autoWorkerBench", () => {
     });
   });
 
+  it("benches a model that refuses an effort its catalog offers", () => {
+    const model = "school/Qwen3.8-27B";
+    const refused = worker({
+      lastErrorClass: "provider_error",
+      lastErrorCode: "provider.invalid-request",
+      lastError:
+        "Unexpected reasoning effort high. Supported types are xhigh (default), medium, and low.",
+    });
+    expect(bench(refused, provider("opencode"), model)).toEqual({
+      untilMs: now + 6 * 60 * 60_000,
+      pool: model,
+    });
+  });
+
   it("leaves orchestrators, top-level threads and other failures alone", () => {
     expect(bench(worker(), provider("codex"), "gpt-6-astra")).toBeNull();
     expect(bench(worker(), undefined)).toBeNull();

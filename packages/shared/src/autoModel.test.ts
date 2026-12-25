@@ -11,6 +11,7 @@ import {
   isAutoOrchestratorOnlyTarget,
   isAutoStrongWorker,
   autoModelOptionDescriptors,
+  autoWorkerOptions,
   maxEffortOptions,
   autoStateNote,
   AUTO_REPLY_NOTE,
@@ -2323,5 +2324,52 @@ describe("maxEffortOptions", () => {
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/test")).toBeUndefined();
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/missing")).toBeUndefined();
     expect(maxEffortOptions(opencode(plainModel), "opencode/plain")).toBeUndefined();
+  });
+
+  describe("autoWorkerOptions", () => {
+    const provider = opencode(variantModel(["low", "medium", "xhigh"]));
+    const pick = (input: {
+      readonly requestedModel?: string;
+      readonly requested?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+      readonly swarm: boolean;
+    }) =>
+      autoWorkerOptions({
+        provider,
+        model: "opencode/test",
+        requestedModel: input.requestedModel,
+        requested: input.requested as never,
+        swarm: input.swarm,
+      });
+
+    it("keeps an explicit variant over the swarm's highest effort", () => {
+      expect(pick({ requested: [{ id: "variant", value: "medium" }], swarm: true })).toEqual([
+        { id: "variant", value: "medium" },
+      ]);
+    });
+
+    it("adds the model's highest offered effort in a swarm when none was named", () => {
+      expect(pick({ swarm: true })).toEqual([{ id: "variant", value: "xhigh" }]);
+    });
+
+    it("leaves options inherited outside a swarm when none were named", () => {
+      expect(pick({ swarm: false })).toBeUndefined();
+    });
+
+    it("drops options meant for another model that this model does not offer", () => {
+      expect(
+        pick({
+          requestedModel: "opencode/other",
+          requested: [{ id: "variant", value: "high" }],
+          swarm: true,
+        }),
+      ).toEqual([{ id: "variant", value: "xhigh" }]);
+      expect(
+        pick({
+          requestedModel: "opencode/other",
+          requested: [{ id: "variant", value: "medium" }],
+          swarm: true,
+        }),
+      ).toEqual([{ id: "variant", value: "medium" }]);
+    });
   });
 });
