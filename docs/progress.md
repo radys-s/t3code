@@ -447,3 +447,14 @@ together ("Third-party quota reached", resets in 150 h). Both accounts are out u
 Dec 4-5. `autoQuotaPool` now maps Antigravity to `gemini` and `third-party` (daily budgets 10
 and 6), so one quota error benches the whole shared pool and the Limits tab no longer shows a
 fake free GPT-OSS pool. GPT-OSS joins the low, medium and high tiers.
+
+## 2026-12-25: Projects without an icon show a folder, not letters
+
+Tomáš found the generated one- and two-letter project tiles ugly, in the app and at the top of
+READMEs. New named projects no longer get a generated `assets/icon.svg` or a README image, and a
+project without an icon or favicon shows a folder in the color its name already had. Mobile also
+turned a picked Lucide icon into letters; it now shows a folder in the picked color, because the
+app ships no Lucide glyphs. Monograms remain only as something the user picks by hand. Checked with
+unit and browser tests and a screenshot of the web icons; not yet seen on a phone.
+
+**Next.** Bring this into the branch the installed app is built from and rebuild.

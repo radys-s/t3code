@@ -4,12 +4,15 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { useRef, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
-import Svg, { Rect, Text } from "react-native-svg";
+import Svg, { Path, Rect, Text } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
+const FOLDER_VIEW_BOX = 24;
+const FOLDER_PATH =
+  "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z";
 
 interface PendingTile {
   readonly key: string;
@@ -24,14 +27,11 @@ let pendingTiles: ReadonlyArray<PendingTile> = [];
 const listeners = new Set<() => void>();
 
 export function projectGlyphKey(glyph: ProjectIconGlyph): string {
-  return JSON.stringify(
-    glyph.kind === "emoji" ? ["emoji", glyph.emoji] : ["monogram", glyph.text, glyph.color],
-  );
+  return JSON.stringify(glyph);
 }
 
 function decodeGlyphKey(key: string): ProjectIconGlyph {
-  const [kind, text, color] = JSON.parse(key) as [string, string, ProjectIconColor];
-  return kind === "emoji" ? { kind: "emoji", emoji: text } : { kind: "monogram", text, color };
+  return JSON.parse(key) as ProjectIconGlyph;
 }
 
 function rasterize(key: string): Promise<string> {
@@ -125,11 +125,20 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
           >
             {props.tile.glyph.emoji}
           </Text>
+        ) : props.tile.glyph.kind === "folder" ? (
+          <FolderTile color={props.tile.glyph.color} />
         ) : (
           <MonogramTile text={props.tile.glyph.text} color={props.tile.glyph.color} />
         )}
       </Svg>
     </View>
+  );
+}
+
+function FolderTile(props: { readonly color: ProjectIconColor }) {
+  const foreground = useResolveClassNames(projectIconColorClassNames(props.color).text);
+  return (
+    <Path d={FOLDER_PATH} scale={TILE_SIZE / FOLDER_VIEW_BOX} fill={String(foreground.color)} />
   );
 }
 
