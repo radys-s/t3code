@@ -53,6 +53,8 @@ it("only activates the favicon resource after removing a custom icon", async () 
     expect(activeResources.size).toBe(0);
     await screen.rerender(view(null));
     expect(activeResources.size).toBe(1);
+    expect(screen.container.querySelector('[data-slot="project-folder"] svg')).not.toBeNull();
+    expect(screen.container.textContent).toBe("");
     await screen.rerender(view(project.projectIcon));
     await screen.rerender(view(null));
     expect(activeResources.size).toBe(1);

@@ -16,7 +16,7 @@ import { useAppearancePreferences } from "../features/settings/appearance/Appear
 import { projectFaviconUrlAtom } from "../state/assets";
 import {
   countGlyphs,
-  projectAutoMonogram,
+  projectAutoColor,
   projectIconColorClassNames,
   resolveProjectIconGlyph,
   resolveProjectIconSymbol,
@@ -45,7 +45,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
 }) {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
-  const glyph = resolveProjectIconGlyph(props.projectIcon, props.projectTitle);
+  const glyph = resolveProjectIconGlyph(props.projectIcon);
   const faviconUrl = useAtomValue(
     props.workspaceRoot == null || glyph !== null
       ? EMPTY_FAVICON_URL
@@ -112,6 +112,17 @@ function ProjectIconGlyphView(props: { readonly glyph: ProjectIconGlyph; readonl
   }
 
   const colors = projectIconColorClassNames(glyph.color);
+  if (glyph.kind === "folder") {
+    return (
+      <SymbolView
+        name="folder.fill"
+        size={size}
+        tintColorClassName={colors.tint}
+        type="monochrome"
+      />
+    );
+  }
+
   return (
     <View
       className={colors.background}
@@ -175,7 +186,6 @@ function ProjectFaviconImage(props: {
   );
 
   const showImage = faviconRequest !== null && status === "loaded";
-  const fallbackGlyph = showImage ? null : projectAutoMonogram(props.projectTitle);
 
   return (
     <View
@@ -186,13 +196,15 @@ function ProjectFaviconImage(props: {
         justifyContent: "center",
       }}
     >
-      {showImage ? null : fallbackGlyph ? (
-        <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />
-      ) : (
+      {showImage ? null : (
         <SymbolView
           name={{ ios: "folder.fill", android: props.open ? "folder_open" : "folder" }}
           size={props.size}
-          tintColorClassName={"accent-icon-subtle"}
+          tintColorClassName={
+            props.projectTitle.trim()
+              ? projectIconColorClassNames(projectAutoColor(props.projectTitle)).tint
+              : "accent-icon-subtle"
+          }
           type="monochrome"
         />
       )}

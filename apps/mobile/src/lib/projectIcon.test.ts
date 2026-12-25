@@ -1,7 +1,7 @@
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { projectAutoMonogram, resolveProjectChipIcon } from "./projectIcon";
+import { projectAutoColor, resolveProjectChipIcon } from "./projectIcon";
 
 const project = (title: string, projectIcon?: ProjectIconOverride) => ({
   title,
@@ -35,17 +35,16 @@ describe("resolveProjectChipIcon", () => {
         null,
         favicon,
       ),
-    ).toEqual({ kind: "monogram", text: "LP", color: "emerald" });
+    ).toEqual({ kind: "folder", color: "emerald" });
   });
 
-  it("uses the favicon, then a monogram of the title", () => {
+  it("uses the favicon, then a folder in the title's color", () => {
     expect(resolveProjectChipIcon(project("t3code"), null, favicon)).toEqual({
       kind: "favicon",
       uri: "https://env.example/favicon.png",
     });
     expect(resolveProjectChipIcon(project("Auto Monogram"), null, noFavicon)).toEqual({
-      kind: "monogram",
-      text: "AM",
+      kind: "folder",
       color: "lime",
     });
     expect(
@@ -54,29 +53,24 @@ describe("resolveProjectChipIcon", () => {
         null,
         () => "https://env.example/api/assets/project-favicon-missing",
       ),
-    ).toMatchObject({ kind: "monogram" });
+    ).toEqual({ kind: "folder", color: "teal" });
   });
 });
 
-describe("projectAutoMonogram", () => {
+describe("projectAutoColor", () => {
   it("matches desktop's deriveProjectIdentity", () => {
     const desktop = [
-      ["t3code", "T3", "teal"],
-      ["Auto Monogram", "AM", "lime"],
-      ["blitzdiff", "BF", "pink"],
-      ["uoalbumdotclub", "UB", "gray"],
-      ["  Tagium  ", "TM", "lime"],
-      ["Café Ünïcode", "CÜ", "fuchsia"],
-      ["web2 app", "W2", "emerald"],
-      ["健康顾问", "健", "yellow"],
+      ["t3code", "teal"],
+      ["Auto Monogram", "lime"],
+      ["blitzdiff", "pink"],
+      ["uoalbumdotclub", "gray"],
+      ["  Tagium  ", "lime"],
+      ["Café Ünïcode", "fuchsia"],
+      ["web2 app", "emerald"],
+      ["健康顾问", "yellow"],
     ] as const;
-    for (const [title, text, color] of desktop) {
-      expect(projectAutoMonogram(title)).toEqual({ kind: "monogram", text, color });
+    for (const [title, color] of desktop) {
+      expect(projectAutoColor(title)).toBe(color);
     }
-  });
-
-  it("leaves untitled projects to the folder icon, like desktop", () => {
-    expect(projectAutoMonogram("")).toBeNull();
-    expect(projectAutoMonogram("   ")).toBeNull();
   });
 });
