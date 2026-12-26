@@ -886,7 +886,7 @@ function PoolSection({
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
+  const windows = chartedWindows(pool);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -981,6 +981,22 @@ function SubscriptionsOverview({
   );
 }
 
+/**
+ * The windows that get a chart. Antigravity meters Claude and GPT apart, but Auto never runs them
+ * there, and its own turn budget says nothing next to real Gemini usage: both stay in the
+ * Subscriptions row only.
+ */
+function chartedWindows(pool: LimitPool) {
+  const windows = displayLimitWindows(pool);
+  if (pool.driver !== "antigravity") return windows;
+  const gemini = windows.filter((window) => window.id.startsWith("gemini-"));
+  return gemini.length > 0 ? gemini : windows;
+}
+
+/** ChatGPT Free has no plan quota worth watching, so it goes below the paid subscriptions. */
+const onlyFreePlans = (pool: LimitPool) =>
+  pool.accounts.every((account) => account.plan === "ChatGPT Free Subscription");
+
 const AUTO_QUOTA_ID_PREFIX = `${AUTO_WINDOW_ID_PREFIX}quota-`;
 
 // The server swaps a pool's budget window for a quota window during a cooldown; one id keeps
@@ -1048,7 +1064,9 @@ export function UsageLimitsPooled({
     );
     return windows.length ? [{ ...account, limits: { ...account.limits, windows } }] : [];
   });
-  const pools = collectLimitPools(subscriptions, now);
+  const pools = collectLimitPools(subscriptions, now).toSorted(
+    (left, right) => Number(onlyFreePlans(left)) - Number(onlyFreePlans(right)),
+  );
   const overview: OverviewRow[] = pools.flatMap((pool) =>
     pool.accounts.map((account) => ({ ...account, windows: account.limits.windows })),
   );

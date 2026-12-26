@@ -199,3 +199,58 @@ it("charts Auto budgets as pools and keeps per-model budgets collapsed", async (
   );
   expect(geminiCards).toHaveLength(1);
 });
+
+it("charts only Gemini quota for Antigravity and puts a free ChatGPT plan last", async () => {
+  const window = (id: string, kind: "session" | "weekly", label: string) => ({
+    id,
+    kind,
+    label,
+    usedPercent: 10,
+  });
+  const providers: ServerProvider[] = [
+    {
+      ...managedChatGpt("codex", "Codex"),
+      auth: { status: "authenticated", label: "ChatGPT Free Subscription" },
+      usageLimits: { checkedAt, windows: [window("primary", "weekly", "Weekly")] },
+    },
+    {
+      ...managedChatGpt("antigravity", "Antigravity A"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          window("gemini-5h", "session", "Session"),
+          window("gemini-weekly", "weekly", "Weekly"),
+          window("3p-5h", "session", "Claude and GPT session"),
+          window("3p-weekly", "weekly", "Claude and GPT weekly"),
+          {
+            id: "auto-budget-gemini",
+            kind: "other",
+            label: "Gemini · Auto budget",
+            usedPercent: 0,
+          },
+        ],
+      },
+    },
+  ];
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers } },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  const charts = screen.getByRole("img", { name: /pooled quota left/ });
+  await expect.element(charts.first()).toBeVisible();
+  // Antigravity's Session and Weekly, then Codex's Weekly.
+  expect(charts.elements()).toHaveLength(3);
+  const headings = screen
+    .getByRole("heading", { level: 2 })
+    .elements()
+    .map((heading) => heading.textContent);
+  expect(headings).toEqual(["Subscriptions", "Antigravity", "Codex"]);
+  // The hidden quotas stay readable in the Subscriptions row.
+  await expect.element(screen.getByText("Claude and GPT weekly")).toBeVisible();
+});
