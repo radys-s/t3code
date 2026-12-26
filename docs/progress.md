@@ -830,3 +830,23 @@ covers the time before Codex refreshes its list.
 Medium went to `gpt-6.3-astra` before and goes to Opus on Claude W now.
 
 **Trade-off.** A new Astra is used once the catalog lists it, not on release day.
+
+## 2026-12-26: Auto uses Gemini 4 Neon; fewer Antigravity charts in Limits
+
+**Why.** Tomáš's Antigravity login now has a Google AI Pro plan with Gemini 4 Neon, which Auto did
+not know. The Limits page drew up to six Antigravity charts and showed Codex, now a free plan, in
+the middle.
+
+**What.** Neon comes before Hydrogen at High and Medium; Hydrogen stays the fallback, the Low choice
+and the worker. A login that reports its weekly usage is now budgeted by it instead of by the ten
+turns a day guessed for the free tier. Limits (web and desktop; mobile unchanged) charts only
+Gemini's session and weekly quota for Antigravity, keeps the rest in the Subscriptions rows, and
+puts a provider with only ChatGPT Free accounts last.
+
+**Bug found.** Routing counted Antigravity's separate Claude and GPT quota against Gemini models, so
+a spent one would have pushed Gemini out of Auto.
+
+**Proof.** The five new routing tests fail without the change. Replayed on live provider state:
+Medium goes to Neon, High to Fable, and High to Neon when no Claude is available.
+
+**Next.** Watch how fast Neon spends the weekly quota; users report heavy use at high effort.

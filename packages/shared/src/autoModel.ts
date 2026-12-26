@@ -99,10 +99,14 @@ function newestCodexAstra(providers: ReadonlyArray<ServerProvider>): string {
   return best;
 }
 
-/** Antigravity orchestrates only as Hydrogen: the Claude models it sells are older than 5.6. */
-const hydrogen = (effort: string): AutoCandidate => ({
+/**
+ * Antigravity orchestrates only as Gemini: the Claude models it sells are older than 5.6. Neon needs
+ * a paid Google AI plan and spends the shared Gemini quota faster, so Hydrogen follows it where both
+ * fit (a login without Neon lists only Hydrogen) and stays the light choice at Low.
+ */
+const gemini = (model: "neon" | "hydrogen", effort: string): AutoCandidate => ({
   driver: "antigravity",
-  model: "gemini-4-hydrogen",
+  model: `gemini-4-${model}`,
   effort,
 });
 
@@ -116,25 +120,35 @@ const AUTO_TIERS: Readonly<Record<AutoLevel, ReadonlyArray<ReadonlyArray<AutoCan
     // Its own tier, so a thread on Opus returns to Fable once an account has Fable room.
     [fable("high")],
     [claude(OPUS_MODEL, "max")],
-    [codex(ASTRA_FLOOR, "high"), codex("gpt-6-astra", "high"), hydrogen("xhigh")],
+    [
+      codex(ASTRA_FLOOR, "high"),
+      codex("gpt-6-astra", "high"),
+      gemini("neon", "high"),
+      gemini("hydrogen", "xhigh"),
+    ],
     [claude(SONNET_MODEL, "high")],
     [codex("gpt-6-luna", "high")],
   ],
   medium: [
-    [claude(OPUS_MODEL, "medium"), codex(ASTRA_FLOOR, "medium"), hydrogen("high")],
+    [
+      claude(OPUS_MODEL, "medium"),
+      codex(ASTRA_FLOOR, "medium"),
+      gemini("neon", "medium"),
+      gemini("hydrogen", "high"),
+    ],
     [fable("medium"), claude(SONNET_MODEL, "medium"), codex("gpt-6-astra", "medium")],
     [codex("gpt-6-luna", "medium")],
   ],
   low: [
     [claude(SONNET_MODEL, "low"), codex("gpt-6-luna", "low")],
     [codex("gpt-6.1-terra", "low")],
-    [hydrogen("low")],
+    [gemini("hydrogen", "low")],
   ],
 };
 
 /**
- * Antigravity has two quota pools per account and reports no usage to T3: Gemini (Hydrogen,
- * Flash) and third-party (Claude 4.6, GPT-OSS). Other providers meter the whole account: "*".
+ * Antigravity has two quota pools per account: Gemini (Neon, Hydrogen and the rest) and
+ * third-party (Claude, GPT-OSS). Other providers meter the whole account: "*".
  */
 export function autoQuotaPool(driver: string, model: string): string {
   // Claude has one-model weekly windows (`seven_day_<model>`); a "*" bench still covers the account.
@@ -206,10 +220,9 @@ function withoutAutoWindows(provider: ServerProvider): ServerProvider {
 }
 
 /**
- * Turns per Antigravity account per day before Auto prefers other subscriptions. Antigravity
- * shows no usage, and the same accounts are used on other machines, so this keeps one session
- * from emptying a weekly pool (Hydrogen on account B ran out after two long turns). Past the cap
- * the account is still used when nothing else is left.
+ * Turns per Antigravity account per day before Auto prefers other subscriptions, for a login whose
+ * weekly usage T3 cannot read (see `providerDailyCap`). It keeps one session from emptying a weekly
+ * pool. Past the cap the account is still used when nothing else is left.
  */
 export const AUTO_DAILY_TURN_CAPS: Readonly<Record<string, number>> = {
   gemini: 10,
@@ -926,8 +939,17 @@ function hoursLeftToday(now: number): number {
   return Math.max((localDayStartMs(now) + 24 * HOUR - now) / HOUR, 1);
 }
 
-function dailyCap(provider: ServerProvider, model: string): number | undefined {
-  return autoDailyCap(provider.driver, model);
+/** `autoDailyCap`, unless an Antigravity login reports the weekly usage the cap stands in for. */
+export function providerDailyCap(provider: ServerProvider, model: string): number | undefined {
+  const reported =
+    provider.driver === "antigravity" &&
+    (provider.usageLimits?.windows ?? []).some(
+      (w) =>
+        w.kind === "weekly" &&
+        !w.id.startsWith(AUTO_WINDOW_ID_PREFIX) &&
+        usageWindowLimitsModel(provider, w, model),
+    );
+  return reported ? undefined : autoDailyCap(provider.driver, model);
 }
 
 /** Auto's own daily turn budget for a model, or undefined when its usage report suffices. */
@@ -1082,7 +1104,12 @@ function workerRoom(
     }
     return pace / NEUTRAL_WEEKLY_PACE - 1;
   }
-  const cap = autoDailyCap(provider.driver, model) ?? Number.POSITIVE_INFINITY;
+  const cap = providerDailyCap(provider, model);
+  if (cap === undefined) {
+    return roomRank(provider, model, now) === 2
+      ? 0
+      : 1 - (peakUsedPercent(provider, model, now) ?? 0) / 100;
+  }
   return (cap - turnsToday(provider.instanceId, autoQuotaPool(provider.driver, model))) / cap;
 }
 
@@ -1179,14 +1206,14 @@ export function pickAutoWorker(input: {
 }
 
 function overDailyCap(provider: ServerProvider, model: string, budget: AutoBudgetInput): boolean {
-  const cap = dailyCap(provider, model);
+  const cap = providerDailyCap(provider, model);
   return cap !== undefined && turnsOf(provider, model, budget) >= cap;
 }
 
 /**
  * How far under its budget an account is, 1 = exactly on schedule. A weekly window compares
- * what is left per hour until the reset with an even pace (quota left at the reset is lost); an
- * Antigravity pool compares its unused daily turns with the share of the day still ahead. Unknown
+ * what is left per hour until the reset with an even pace (quota left at the reset is lost); a
+ * pool on a daily cap compares its unused daily turns with the share of the day still ahead. Unknown
  * usage counts as on schedule.
  */
 function budgetRatio(
@@ -1197,7 +1224,7 @@ function budgetRatio(
 ): number {
   const pace = weeklyPace(provider, model, now);
   if (pace !== undefined) return pace / NEUTRAL_WEEKLY_PACE;
-  const cap = dailyCap(provider, model);
+  const cap = providerDailyCap(provider, model);
   if (cap !== undefined) {
     const used = turnsOf(provider, model, budget);
     return Math.max(0, 1 - used / cap) / Math.max(hoursLeftToday(now) / 24, 1 / 24);
@@ -1205,10 +1232,10 @@ function budgetRatio(
   return 1;
 }
 
-/** 0 = room (under 90%, or an Antigravity pool under its daily cap), 1 = unknown, 2 = nearly out. */
+/** 0 = room (under 90%, or a pool under its daily cap), 1 = unknown, 2 = nearly out. */
 function budgetRank(provider: ServerProvider, model: string, now: number): number {
   if (
-    dailyCap(provider, model) !== undefined &&
+    providerDailyCap(provider, model) !== undefined &&
     peakUsedPercent(provider, model, now) === undefined
   ) {
     return 0;
@@ -1224,9 +1251,9 @@ interface AutoOption {
 }
 
 /** Instances of one model (Claude A and B, Antigravity A and B): the account rules decide,
- * with an Antigravity pool's daily budget first since it reports no usage. */
+ * with a pool's daily budget first where it stands in for a usage report. */
 function compareSameModel(a: AutoOption, b: AutoOption, now: number, budget: AutoBudgetInput) {
-  if (dailyCap(a.provider, a.candidate.model) !== undefined) {
+  if (providerDailyCap(a.provider, a.candidate.model) !== undefined) {
     const ra = budgetRatio(a.provider, a.candidate.model, now, budget);
     const rb = budgetRatio(b.provider, b.candidate.model, now, budget);
     if (ra !== rb) return rb - ra;

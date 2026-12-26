@@ -372,12 +372,12 @@ describe("AutoCooldown", () => {
       Object.fromEntries((p!.usageLimits?.windows ?? []).map((w) => [w.id, w]));
     expect(byId(a)["auto-budget-gemini"]).toMatchObject({
       usedPercent: 20,
-      label: "Gemini (Hydrogen, Flash) · Auto budget today (2/10 turns)",
+      label: "Gemini · Auto budget today (2/10 turns)",
       modelIds: ["gemini-4-hydrogen"],
     });
     expect(byId(b)["auto-quota-gemini"]).toMatchObject({
       usedPercent: 100,
-      label: "Gemini (Hydrogen, Flash) · out of quota",
+      label: "Gemini · out of quota",
       resetsAt: DateTime.formatIso(DateTime.makeUnsafe(now + 3_600_000)),
     });
     expect(byId(b)["auto-budget-third-party"]?.usedPercent).toBe(0);
@@ -385,6 +385,26 @@ describe("AutoCooldown", () => {
     // Applying it twice replaces the Auto windows instead of stacking them.
     const again = withAutoBudgetWindows(withAutoBudgetWindows([agy("agyA")], now), now);
     expect(again[0]!.usageLimits?.windows).toHaveLength(2);
+  });
+
+  it("drops the turn budget of a pool whose weekly usage Antigravity reports", () => {
+    clearAutoCooldowns();
+    const reporting = {
+      instanceId: "agy",
+      driver: "antigravity",
+      models: [{ slug: "gemini-4-neon" }],
+      usageLimits: {
+        checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        windows: [{ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 5 }],
+      },
+    } as unknown as Parameters<typeof withAutoBudgetWindows>[0][number];
+    const ids = () =>
+      withAutoBudgetWindows([reporting], now)[0]!.usageLimits?.windows.map((w) => w.id);
+    recordAutoTurn("agy", "gemini", now);
+    expect(ids()).toEqual(["gemini-weekly"]);
+    // A bench is not usage: it still shows until it ends.
+    markAutoCooldown("agy", now + 3_600_000, "gemini");
+    expect(ids()).toEqual(["gemini-weekly", "auto-quota-gemini"]);
   });
 });
 

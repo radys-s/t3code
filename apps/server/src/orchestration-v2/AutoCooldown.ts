@@ -6,6 +6,7 @@ import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contrac
 import {
   AUTO_WINDOW_ID_PREFIX,
   autoDailyCap,
+  providerDailyCap,
   autoQuotaPool,
   localDayStartMs,
 } from "@t3tools/shared/autoModel";
@@ -192,8 +193,8 @@ export function autoTurnsToday(instanceId: string, pool: string, nowMs: number):
 
 const POOL_LABELS: Readonly<Record<string, string>> = {
   openrouter: "OpenRouter",
-  gemini: "Gemini (Hydrogen, Flash)",
-  "third-party": "Third-party (Claude 4.6, GPT-OSS)",
+  gemini: "Gemini",
+  "third-party": "Claude and GPT",
 };
 
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
@@ -208,17 +209,17 @@ function cooldownUntil(instanceId: string, pool: string, nowMs: number): number 
 }
 
 /**
- * Antigravity and OpenCode's free models report no usage, so the Limits tab showed nothing for
- * them. These windows show
- * what Auto knows instead: a pool out of quota until its reset, or today's turns (orchestrator
- * and worker) against the daily budget. Informational only: ids start with `AUTO_WINDOW_ID_PREFIX`, which routing skips.
+ * OpenCode's free models and some Antigravity logins report no usage. These windows show what Auto
+ * knows instead: a pool out of quota until its reset, or today's turns (orchestrator and worker)
+ * against the daily budget, which a login that reports its weekly usage does not have.
+ * Informational only: ids start with `AUTO_WINDOW_ID_PREFIX`, which routing skips.
  */
 function autoBudgetWindows(provider: ServerProvider, nowMs: number): ServerProviderUsageWindow[] {
   const tomorrow = localDayStartMs(nowMs) + 24 * 60 * 60_000;
-  const pools = new Map<string, number>();
+  const pools = new Map<string, number | undefined>();
   for (const { slug } of provider.models) {
-    const cap = autoDailyCap(provider.driver, slug);
-    if (cap !== undefined) pools.set(autoQuotaPool(provider.driver, slug), cap);
+    if (autoDailyCap(provider.driver, slug) === undefined) continue;
+    pools.set(autoQuotaPool(provider.driver, slug), providerDailyCap(provider, slug));
   }
   return [...pools].flatMap(([pool, cap]) => {
     const modelIds = provider.models
@@ -238,6 +239,7 @@ function autoBudgetWindows(provider: ServerProvider, nowMs: number): ServerProvi
         },
       ];
     }
+    if (cap === undefined) return [];
     const turns = autoTurnsToday(provider.instanceId, pool, nowMs);
     return [
       {

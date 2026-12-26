@@ -20,6 +20,7 @@ import {
   AUTO_DAILY_TURN_CAPS,
   AUTO_LEVEL_MODELS,
   autoDailyCap,
+  providerDailyCap,
   autoLevelSelection,
   autoOrchestratorNote,
   isSwarmAutoSelection,
@@ -1186,6 +1187,106 @@ describe("resolveAutoModelSelection", () => {
   it("returns null when nothing is usable", () => {
     const providers = [claude("claudeAuto", 100), claude("claudeAutoB", 100)];
     expect(resolveAutoModelSelection({ selection: auto(), providers, now })).toBeNull();
+  });
+
+  describe("Antigravity on a paid Google AI plan", () => {
+    const thought = (slug: string) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thought",
+            type: "select" as const,
+            options: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })),
+          },
+        ],
+      },
+    });
+    /** The windows `agy usage` reports: Gemini and Claude/GPT ("3p") metered apart. */
+    const paid = (used: { gemini?: number; thirdParty?: number } = {}) =>
+      ({
+        ...claude("agy", 0, false),
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [thought("gemini-4-neon"), thought("gemini-4-hydrogen")],
+        usageLimits: {
+          checkedAt: inHours(0),
+          windows: [
+            ["gemini-weekly", used.gemini ?? 0],
+            ["3p-weekly", used.thirdParty ?? 0],
+          ].map(([id, usedPercent]) => ({
+            id,
+            kind: "weekly",
+            label: id,
+            usedPercent,
+            resetsAt: inHours(168),
+            windowDurationMins: 7 * 24 * 60,
+          })),
+        },
+      }) as unknown as ServerProvider;
+    const claudeOut = claude("claudeAuto", 100);
+    const route = (level: string, agy: ServerProvider, turns = 0) =>
+      resolveAutoModelSelection({
+        selection: auto(level),
+        providers: [claudeOut, agy],
+        now,
+        turnsToday: () => turns,
+      })?.selection;
+
+    it.each([
+      ["high", "gemini-4-neon", "high"],
+      ["medium", "gemini-4-neon", "medium"],
+      ["low", "gemini-4-hydrogen", "low"],
+    ])("runs %s on %s at %s", (level, model, effort) => {
+      const selection = route(level, paid());
+      expect(selection?.model).toBe(model);
+      expect(selection?.options).toContainEqual({ id: "thought_level", value: effort });
+    });
+
+    it("follows the reported weekly usage instead of the daily turn cap", () => {
+      const luna = {
+        ...claude("codex", 0, false),
+        driver: ProviderDriverKind.make("codex"),
+        models: [thought("gpt-6-luna")],
+      } as unknown as ServerProvider;
+      const pick = (agy: ServerProvider) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          providers: [claudeOut, agy, luna],
+          now,
+          turnsToday: () => 50,
+        })?.selection.model;
+      expect(pick(paid())).toBe("gemini-4-neon");
+      expect(pick(paid({ gemini: 100 }))).toBe("gpt-6-luna");
+      expect(providerDailyCap(paid(), "gemini-4-neon")).toBeUndefined();
+    });
+
+    it("keeps Gemini's budget when the separate Claude and GPT quota is spent", () => {
+      const fresh = claude("claudeAuto", 0);
+      const pick = (thirdParty: number) =>
+        resolveAutoModelSelection({
+          selection: auto("medium"),
+          // Opus is far behind its weekly pace, so Neon wins on budget alone.
+          providers: [withWeekly(fresh, 80, inHours(168)), paid({ thirdParty })],
+          now,
+        })?.selection.model;
+      expect(pick(0)).toBe("gemini-4-neon");
+      expect(pick(100)).toBe("gemini-4-neon");
+    });
+
+    it("hands Hydrogen work out while the weekly quota lasts, whatever the turn count", () => {
+      const pick = (agy: ServerProvider) =>
+        pickAutoWorker({
+          providers: [agy],
+          now,
+          turnsToday: () => 50,
+          blocked: () => false,
+        });
+      expect(pick(paid())).toEqual({ instanceId: "agy", model: "gemini-4-hydrogen" });
+      expect(pick(paid({ gemini: 95 }))).toBeNull();
+    });
   });
 
   describe("two Antigravity accounts without usage reports", () => {
