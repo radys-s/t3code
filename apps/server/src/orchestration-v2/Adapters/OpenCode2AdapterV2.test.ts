@@ -5912,6 +5912,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
+              { action: "subagent", resource: "*", effect: "deny" },
             ],
           }),
         ),
@@ -9199,6 +9200,59 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         );
         assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
       }),
+  );
+
+  it.effect("denies native subagents when creating a delegated worker session", () =>
+    Effect.gen(function* () {
+      const delegatedThreadId = ThreadId.make("thread:delegated-task:mcp:1");
+      const permissions = [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "t3-code-*", resource: "*", effect: "deny" },
+        { action: "t3-code-thread_delegated-task_mcp_1_*", resource: "*", effect: "allow" },
+        { action: "subagent", resource: "*", effect: "deny" },
+      ];
+      const runtime = yield* openCode2ReplayRuntime([
+        ...opening,
+        out("session.create", {
+          location: { directory: WORK },
+          model: { providerID: "opencode", id: "big-pickle" },
+          permissions,
+        }),
+        replyData("session.create", sessionInfo({ permissions })),
+      ]);
+      const created = yield* runtime.ensureThread({
+        threadId: delegatedThreadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy("full-access"),
+      });
+      assert.equal(created.nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
+  it.effect("denies native subagents when switching to a free OpenRouter model", () =>
+    Effect.gen(function* () {
+      const permissions = [...t3Rules, { action: "subagent", resource: "*", effect: "deny" }];
+      const { runtime, thread } = yield* resumed([
+        out("session.update", { sessionID: SESSION, permissions }),
+        reply("session.update", null),
+        out("session.switchModel", {
+          sessionID: SESSION,
+          model: { providerID: "openrouter", id: "scaledown/toolcall:free" },
+        }),
+        reply("session.switchModel", null),
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(
+        turnInput(thread, {
+          instanceId,
+          model: "openrouter/scaledown/toolcall:free",
+        }),
+      );
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
   );
 });
 

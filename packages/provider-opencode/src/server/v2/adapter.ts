@@ -452,11 +452,22 @@ const mcpRules = (mcpServerName: string | null): ReadonlyArray<Rule> =>
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" },
       ];
 
+// Free OpenRouter models share an API key with paid models and can pass an arbitrary paid model
+// to OpenCode's subagent tool; delegated workers must also do their own work without subagents.
+const shouldDenyNativeSubagent = (
+  appThreadId: string | null,
+  model: ModelRef | undefined,
+): boolean =>
+  (appThreadId !== null && appThreadId.startsWith("thread:delegated-task:")) ||
+  (model?.providerID === "openrouter" &&
+    (model.id === "openrouter/free" || model.id.endsWith(":free")));
+
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
+  denySubagent = false,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -479,6 +490,7 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName),
+  ...(denySubagent ? [rule("subagent", "deny")] : []),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -4164,7 +4176,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "model">,
       policy: RulesPolicy,
       appThreadId: string | null,
     ) {
@@ -4178,11 +4190,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
+        shouldDenyNativeSubagent(appThreadId, thread.model),
       );
     });
 
-    const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
-      const rules = yield* rulesFor(state, policy, rootOf(state).providerThread.appThreadId);
+    const writeRules = Effect.fnUntraced(function* (
+      state: ThreadState,
+      policy: RulesPolicy,
+      modelOverride?: ModelRef,
+    ) {
+      const rules = yield* rulesFor(
+        modelOverride === undefined ? state : { ...state, model: modelOverride },
+        policy,
+        rootOf(state).providerThread.appThreadId,
+      );
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4907,7 +4928,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent: "build", grants: [], model },
             policy,
             threadInput.threadId,
           );
@@ -5096,7 +5117,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 state.agent = agent;
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
-              yield* writeRules(state, turnInput.runtimePolicy);
+              yield* writeRules(state, turnInput.runtimePolicy, model);
               yield* writeTitle(state, turnInput.appThread.title).pipe(
                 Effect.timeout(REQUEST_REPLY_TIMEOUT),
                 Effect.ignore({ log: true }),
