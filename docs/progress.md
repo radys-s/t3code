@@ -850,3 +850,22 @@ a spent one would have pushed Gemini out of Auto.
 Medium goes to Neon, High to Fable, and High to Neon when no Claude is available.
 
 **Next.** Watch how fast Neon spends the weekly quota; users report heavy use at high effort.
+
+## 2026-12-26: Auto reviews on a different model family
+
+**Why.** Tomáš asked whether Neon could step in between turns, so the model that wrote the work does
+not also review it. Auto had no notion of a review: a thread stays on its model for a "review it"
+message, and `delegate_task` ignored `role: "review"`, so reviews went to the default free worker.
+
+**What.** When a Claude or GPT lead on Auto delegates a review without naming a model, T3 runs it on
+Neon. It goes to a normal free worker when Neon leads, has no room, or already runs a review for
+that thread, and in a swarm. The lead keeps its thread, so nothing is handed off and its prompt
+cache survives. Swapping the thread's own model on review messages was rejected for that cost.
+
+**Proof.** Before building, Neon reviewed the commit that added it to Auto: about 5 minutes, about 1%
+of the weekly Gemini quota, 2 findings, both real and both fixed here. With one paid and one free
+Antigravity login, Auto's pick depended on the order they were listed in. And the picker's Auto
+label named no model for a login that reports its weekly usage. The new tests fail without the
+changes.
+
+**Next.** The lead still has to ask for the review. Watch how much of the weekly quota reviews take.

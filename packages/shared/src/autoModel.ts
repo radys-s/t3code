@@ -969,6 +969,9 @@ export const AUTO_WORKER_DRIVERS: ReadonlySet<string> = new Set([
 /** The model Auto uses for private-code workers. */
 const PRIVATE_WORKER_MODEL = "gemini-4-hydrogen";
 
+/** The model that reviews a Claude or GPT orchestrator's work: a second family, strong enough. */
+export const REVIEW_WORKER_MODEL = "gemini-4-neon";
+
 /** The one Claude model for ordinary delegated work; Opus and Fable stay orchestrators. */
 export function isAutoClaudeWorkerModel(model: string): boolean {
   return model === SONNET_MODEL;
@@ -1203,6 +1206,31 @@ export function pickAutoWorker(input: {
   );
   const best = preferred ?? candidates[0];
   return best ? { instanceId: best.instanceId, model: best.model } : null;
+}
+
+/**
+ * The reviewer for an orchestrator's own work, from another model family so it does not share the
+ * author's blind spots. Null when the lead is Gemini itself, Neon has no room, or one of this lead's
+ * reviews already runs on it (a split review would drain the weekly quota): a normal worker reviews.
+ */
+export function pickReviewWorker(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly leadModel: string;
+  readonly now: number;
+  readonly turnsToday: (instanceId: string, pool: string) => number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+  /** Workers of this lead still running on the review model. */
+  readonly running: number;
+}): AutoWorkerPick | null {
+  if (input.leadModel.startsWith("gemini-") || input.running > 0) return null;
+  return pickAutoWorker({
+    providers: input.providers,
+    driver: "antigravity",
+    requested: { model: REVIEW_WORKER_MODEL },
+    now: input.now,
+    turnsToday: input.turnsToday,
+    blocked: input.blocked,
+  });
 }
 
 function overDailyCap(provider: ServerProvider, model: string, budget: AutoBudgetInput): boolean {

@@ -90,7 +90,9 @@ import {
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
   SCHOOL_WORKER_MODEL,
+  pickReviewWorker,
   pickSuperWorker,
+  REVIEW_WORKER_MODEL,
   superWorkerHasRoom,
 } from "@t3tools/shared/autoModel";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
@@ -2082,6 +2084,7 @@ const make = Effect.gen(function* () {
     requested: OrchestratorMcpTarget | undefined,
     providers: ReadonlyArray<ServerProvider>,
     parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    role: OrchestratorMcpDelegateTaskInput["role"],
   ) {
     const projectId = parent.thread.projectId;
     const superParent = isSuperAutoSelection(parent.thread.modelSelection);
@@ -2153,24 +2156,47 @@ const make = Effect.gen(function* () {
     ) {
       return requested;
     }
-    const workerDriver = untargeted && pool.enabledDrivers.has("opencode") ? "opencode" : driver;
     const { subagents } = yield* loadThreadRecords(parent.thread.id, ["subagents"]);
-    const pick = pickLocalWorker({
-      pool,
-      driver: workerDriver,
-      requested: wanted,
-      swarm,
-      superParent,
-      now,
-      turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
-      blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
-      running: (group) =>
-        subagents.filter(
-          (task) =>
-            isOrchestrationV2WorkActive(task.status) &&
-            autoWorkerGroup(task.modelSelection?.model ?? task.model ?? "") === group,
-        ).length,
-    });
+    const runningWorkers = (matches: (model: string) => boolean) =>
+      subagents.filter(
+        (task) =>
+          isOrchestrationV2WorkActive(task.status) &&
+          matches(task.modelSelection?.model ?? task.model ?? ""),
+      ).length;
+    // Leads outside Claude are told to set driverKind opencode on every worker, so it alone does
+    // not name a reviewer. A swarm's many reviews stay on free models.
+    const namesReviewer =
+      target?.providerInstanceId !== undefined ||
+      target?.model !== undefined ||
+      (target?.driverKind !== undefined && target.driverKind !== "opencode");
+    const reviewer =
+      role === "review" &&
+      !namesReviewer &&
+      !swarm &&
+      isAutoModelSelection(parent.thread.modelSelection)
+        ? pickReviewWorker({
+            providers: pool.healthy,
+            leadModel: parent.thread.modelSelection.model,
+            now,
+            turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+            blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+            running: runningWorkers((model) => model === REVIEW_WORKER_MODEL),
+          })
+        : null;
+    const workerDriver = untargeted && pool.enabledDrivers.has("opencode") ? "opencode" : driver;
+    const pick =
+      reviewer ??
+      pickLocalWorker({
+        pool,
+        driver: workerDriver,
+        requested: wanted,
+        swarm,
+        superParent,
+        now,
+        turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+        blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+        running: (group) => runningWorkers((model) => autoWorkerGroup(model) === group),
+      });
     if (pick === null) {
       return yield* failure(
         "provider_unavailable",
@@ -3697,7 +3723,7 @@ const make = Effect.gen(function* () {
         providers.some((provider) => provider.driver === "opencode" && provider.enabled);
       const workerTarget =
         (autoParent || implicitFreeWorker) && !isRetryOfAcceptedDelegation
-          ? yield* autoWorkerTarget(input.target, providers, parent)
+          ? yield* autoWorkerTarget(input.target, providers, parent, input.role)
           : input.target;
       const target = yield* resolveTargetRechecking({
         parent,

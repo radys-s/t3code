@@ -32,6 +32,7 @@ import {
   isAutoModelSlug,
   isAutoWorkerModelAllowed,
   pickAutoWorker,
+  pickReviewWorker,
   SCHOOL_WORKER_MODEL,
   autoWorkerGroup,
   ZEN_FREE_POOL,
@@ -1311,6 +1312,29 @@ describe("resolveAutoModelSelection", () => {
       };
       expect(pick([paid({ gemini: 10 }), free])).toEqual(["agy", model]);
       expect(pick([free, paid({ gemini: 10 })])).toEqual(["agy", model]);
+    });
+
+    it("reviews a Claude or GPT lead's work on Neon, one review at a time", () => {
+      const review = (leadModel: string, agy = paid(), running = 0, benched = false) =>
+        pickReviewWorker({
+          providers: [agy],
+          leadModel,
+          now,
+          turnsToday: () => 0,
+          blocked: () => benched,
+          running,
+        });
+      const neon = { instanceId: "agy", model: "gemini-4-neon" };
+      expect(review("claude-opus-5-6")).toEqual(neon);
+      expect(review("gpt-6-luna")).toEqual(neon);
+      // Neon must not review its own family's work.
+      expect(review("gemini-4-neon")).toBeNull();
+      expect(review("gemini-4-hydrogen")).toBeNull();
+      expect(review("claude-opus-5-6", paid(), 1)).toBeNull();
+      expect(review("claude-opus-5-6", paid({ gemini: 95 }))).toBeNull();
+      expect(review("claude-opus-5-6", paid(), 0, true)).toBeNull();
+      const withoutNeon = { ...paid(), models: [thought("gemini-4-hydrogen")] };
+      expect(review("claude-opus-5-6", withoutNeon as unknown as ServerProvider)).toBeNull();
     });
   });
 

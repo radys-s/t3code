@@ -3554,6 +3554,127 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("an Auto lead's review runs on Neon unless the lead is Gemini or names a worker", () =>
+    Effect.gen(function* () {
+      const opencodeId = ProviderInstanceId.make("opencode");
+      const antigravityId = ProviderInstanceId.make("antigravity");
+      const free = "opencode/deepseek-v4.1-flash-free";
+      const neon = "gemini-4-neon";
+      const dispatched: Array<{
+        readonly modelSelection?: { readonly instanceId: string; readonly model: string };
+      }> = [];
+      const delegate = (input: {
+        readonly lead: string;
+        readonly role?: "review" | "test";
+        readonly target?: OrchestratorMcpTarget;
+        readonly auto?: boolean;
+        readonly swarm?: boolean;
+        readonly reviewing?: boolean;
+      }) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .delegateTask(scope, {
+              task: "Review the diff.",
+              ...(input.role === undefined ? {} : { role: input.role }),
+              ...(input.target === undefined ? {} : { target: input.target }),
+              mode: "async",
+              clientRequestId: `delegate-review-${dispatched.length}`,
+            })
+            .pipe(Effect.exit);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorService.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodeCrypto.layer,
+                  Layer.mock(ThreadManagementService.ThreadManagementService)({
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: () =>
+                      Effect.succeed(
+                        parentProjection(
+                          input.reviewing === true
+                            ? [
+                                makeSubagent({
+                                  id: NodeId.make("node:neon-review"),
+                                  threadId: parentThreadId,
+                                  childThreadId,
+                                  model: neon,
+                                  status: "running",
+                                }),
+                              ]
+                            : [],
+                          {
+                            instanceId: codexInstanceId,
+                            model: input.lead,
+                            options:
+                              input.auto === false
+                                ? []
+                                : [
+                                    { id: "auto", value: "medium" },
+                                    { id: "autoSwarm", value: input.swarm === true },
+                                  ],
+                          },
+                        ),
+                      ),
+                    isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                    dispatch: (command: unknown) => {
+                      dispatched.push(command as (typeof dispatched)[number]);
+                      return Effect.die("stop after dispatch");
+                    },
+                  }),
+                  ServerSettings.layerTest(),
+                  providerRegistryLayer([
+                    providerSnapshot({
+                      instanceId: codexInstanceId,
+                      driver: ProviderDriverKind.make("codex"),
+                      model: "gpt-6-luna",
+                    }),
+                    providerSnapshot({
+                      instanceId: opencodeId,
+                      driver: ProviderDriverKind.make("opencode"),
+                      model: free,
+                    }),
+                    providerSnapshot({
+                      instanceId: antigravityId,
+                      driver: ProviderDriverKind.make("antigravity"),
+                      model: neon,
+                    }),
+                  ]),
+                  adapterRegistryLayer([codexInstanceId, opencodeId, antigravityId]),
+                  Layer.mock(ProjectService.ProjectService)({
+                    getById: () => Effect.succeedNone,
+                  }),
+                  Layer.mock(SecretRequests.SecretRequests)({}),
+                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      clearAutoCooldowns();
+      const opencode = { driverKind: ProviderDriverKind.make("opencode") };
+      const lead = "claude-opus-5-6";
+      yield* delegate({ lead, role: "review" });
+      // Codex leads are told to set this driver on every worker, so it names no reviewer.
+      yield* delegate({ lead: "gpt-6-luna", role: "review", target: opencode });
+      yield* delegate({ lead: neon, role: "review" });
+      yield* delegate({ lead, role: "test" });
+      yield* delegate({ lead, role: "review", target: { ...opencode, model: free } });
+      yield* delegate({ lead, role: "review", reviewing: true });
+      yield* delegate({ lead, role: "review", swarm: true });
+      yield* delegate({ lead, role: "review", target: opencode, auto: false });
+      clearAutoCooldowns();
+      assert.deepEqual(
+        dispatched.map((command) => command.modelSelection?.model),
+        [neon, neon, free, free, free, free, free, free],
+      );
+    }),
+  );
+
   it.effect("an Auto thread re-probes a worker whose last check failed after a ready one", () =>
     Effect.gen(function* () {
       const opencodeId = ProviderInstanceId.make("opencode");
