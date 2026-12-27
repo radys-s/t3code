@@ -92,17 +92,19 @@ describe("subscriptionUsage", () => {
     limits: { checkedAt: "2026-11-21T10:00:00.000Z", windows },
   });
 
-  it("labels Claude A, B and W and Codex apart, with their 5-hour and all-model weekly use", () => {
+  it("labels Claude A, B and W and Gemini apart, with their 5-hour and all-model weekly use", () => {
     expect(
       subscriptionUsage([
         account(
-          "codex",
-          null,
+          "agy",
+          "Antigravity A",
           [
-            { id: "primary", kind: "session", label: "Session", usedPercent: 10 },
-            { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 30 },
+            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 80 },
+            { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 90 },
+            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
+            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 30 },
           ],
-          "codex" as LimitAccount["driver"],
+          "antigravity" as LimitAccount["driver"],
         ),
         account("w", "ClaudeW", [
           { id: "five_hour", kind: "session", label: "5h", usedPercent: 28 },
@@ -125,14 +127,14 @@ describe("subscriptionUsage", () => {
           { id: "seven_day", kind: "weekly", label: "Week", usedPercent: 60 },
         ]),
         account("w2", "Auto W", []),
-        account("agy", "Antigravity A", [], "antigravity" as LimitAccount["driver"]),
+        account("codex", null, [], "codex" as LimitAccount["driver"]),
       ]),
     ).toEqual([
       { key: "a", label: "A", name: "Claude A", session: 45, weekly: 60 },
       { key: "b", label: "B", name: "Claude B", session: 99.4, weekly: 19 },
       { key: "w", label: "W", name: "Claude W", session: 28, weekly: 7 },
       { key: "w2", label: "W", name: "Claude W", session: null, weekly: null },
-      { key: "codex", label: "Cx", name: "Codex", session: 10, weekly: 30 },
+      { key: "agy", label: "G", name: "Antigravity", session: 10, weekly: 30 },
     ]);
   });
 });
