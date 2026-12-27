@@ -45,13 +45,13 @@ export function machineChips(
   return chips;
 }
 
-const CODEX_CHIP = "Cx";
+const GEMINI_CHIP = "G";
 
 export interface AccountUsage {
   readonly key: string;
-  /** Short chip label: the Claude account letter, or "Cx" for Codex. */
+  /** Short chip label: the Claude account letter, or "G" for Gemini on Antigravity. */
   readonly label: string;
-  /** Spoken name, such as "Claude W" or "Codex". */
+  /** Spoken name, such as "Claude W" or "Antigravity". */
   readonly name: string;
   /** Used percent of the 5-hour window. */
   readonly session: number | null;
@@ -59,34 +59,37 @@ export interface AccountUsage {
   readonly weekly: number | null;
 }
 
-/** The subscriptions with a 5-hour and a weekly window: Claude accounts by letter, then Codex. */
+/** The subscriptions with a 5-hour and a weekly window: Claude accounts by letter, then Antigravity. */
 export function subscriptionUsage(accounts: ReadonlyArray<LimitAccount>): AccountUsage[] {
   return accounts
-    .filter((account) => account.driver === "claudeAgent" || account.driver === "codex")
+    .filter((account) => account.driver === "claudeAgent" || account.driver === "antigravity")
     .map((account) => {
+      const antigravity = account.driver === "antigravity";
       const used = (kind: "session" | "weekly") =>
         account.limits.windows.find(
           (window) =>
             window.kind === kind &&
             (window.modelIds?.length ?? 0) === 0 &&
             // Claude's one-model weekly allowances are named `seven_day_<model>`.
-            !window.id.startsWith("seven_day_"),
+            !window.id.startsWith("seven_day_") &&
+            // Antigravity meters the Claude and GPT models it resells in `3p-` windows.
+            (!antigravity || window.id.startsWith("gemini-")),
         )?.usedPercent ?? null;
       const letter = claudeAccountLetter(account.displayName ?? "");
-      const codex = account.driver === "codex";
       const provider = PROVIDER_DISPLAY_NAMES[account.driver] ?? account.driver;
       return {
         key: account.key,
-        label: codex ? (letter === "A" ? CODEX_CHIP : `${CODEX_CHIP} ${letter}`) : letter,
-        name: codex && letter === "A" ? provider : `${provider} ${letter}`,
-        codex,
+        label: antigravity ? (letter === "A" ? GEMINI_CHIP : `${GEMINI_CHIP} ${letter}`) : letter,
+        name: antigravity && letter === "A" ? provider : `${provider} ${letter}`,
+        antigravity,
         session: used("session"),
         weekly: used("weekly"),
       };
     })
     .toSorted(
       (left, right) =>
-        Number(left.codex) - Number(right.codex) || left.label.localeCompare(right.label),
+        Number(left.antigravity) - Number(right.antigravity) ||
+        left.label.localeCompare(right.label),
     )
-    .map(({ codex: _codex, ...usage }) => usage);
+    .map(({ antigravity: _antigravity, ...usage }) => usage);
 }
