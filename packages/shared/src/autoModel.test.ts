@@ -1287,6 +1287,31 @@ describe("resolveAutoModelSelection", () => {
       expect(pick(paid())).toEqual({ instanceId: "agy", model: "gemini-4-hydrogen" });
       expect(pick(paid({ gemini: 95 }))).toBeNull();
     });
+
+    it.each([
+      ["high", "gemini-4-neon"],
+      ["medium", "gemini-4-neon"],
+      ["low", "gemini-4-hydrogen"],
+    ])("prefers the paid login over a free one at %s in either order", (level, model) => {
+      // The free login's daily cap beat the paid one's report only when it was listed second.
+      const free = {
+        ...paid(),
+        instanceId: ProviderInstanceId.make("agyFree"),
+        models: [thought("gemini-4-hydrogen")],
+        usageLimits: undefined,
+      } as unknown as ServerProvider;
+      const pick = (providers: ReadonlyArray<ServerProvider>) => {
+        const selection = resolveAutoModelSelection({
+          selection: auto(level),
+          providers,
+          now,
+          turnsToday: () => 0,
+        })?.selection;
+        return [selection?.instanceId, selection?.model];
+      };
+      expect(pick([paid({ gemini: 10 }), free])).toEqual(["agy", model]);
+      expect(pick([free, paid({ gemini: 10 })])).toEqual(["agy", model]);
+    });
   });
 
   describe("two Antigravity accounts without usage reports", () => {

@@ -1250,10 +1250,14 @@ interface AutoOption {
   readonly order: number;
 }
 
-/** Instances of one model (Claude A and B, Antigravity A and B): the account rules decide,
- * with a pool's daily budget first where it stands in for a usage report. */
+/** Instances of one model (Claude A and B, Antigravity A and B): the account rules decide, with the
+ * daily budget first between two pools it stands in for a usage report on. Turns left today and a
+ * reported week do not compare, so a login that reports its usage wins while it has room. */
 function compareSameModel(a: AutoOption, b: AutoOption, now: number, budget: AutoBudgetInput) {
-  if (providerDailyCap(a.provider, a.candidate.model) !== undefined) {
+  if (
+    providerDailyCap(a.provider, a.candidate.model) !== undefined &&
+    providerDailyCap(b.provider, b.candidate.model) !== undefined
+  ) {
     const ra = budgetRatio(a.provider, a.candidate.model, now, budget);
     const rb = budgetRatio(b.provider, b.candidate.model, now, budget);
     if (ra !== rb) return rb - ra;
