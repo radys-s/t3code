@@ -859,6 +859,59 @@ export function maxEffortOptions(provider: ServerProvider | undefined, model: st
   return undefined;
 }
 
+/** Drivers whose adapters apply per-turn effort changes without restarting the native session. */
+const LIVE_EFFORT_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
+
+/**
+ * Downshifts reasoning effort for an Auto thread's delegated-completion wakeup turn without
+ * mutating the thread's saved Auto level or forcing a session restart.
+ */
+export function downshiftAutoWakeupSelection(input: {
+  readonly selection: ModelSelection;
+  readonly driver: string;
+  readonly provider?: ServerProvider | undefined;
+  readonly hasActiveSiblings: boolean;
+}): ModelSelection {
+  const level = routedAutoLevel(input.selection);
+  if (level === undefined || level === "low") return input.selection;
+  if (!LIVE_EFFORT_DRIVERS.has(input.driver)) return input.selection;
+  const effortIds = EFFORT_OPTION_IDS[input.driver] ?? [];
+  if (effortIds.length === 0) return input.selection;
+
+  const targetEffort = level === "high" && !input.hasActiveSiblings ? "medium" : "low";
+  const descriptors =
+    input.provider?.models.find((entry) => entry.slug === input.selection.model)?.capabilities
+      ?.optionDescriptors ?? [];
+  const options = input.selection.options ?? [];
+
+  for (const id of effortIds) {
+    const descriptor = descriptors.find((entry) => entry.id === id);
+    const offered =
+      descriptor?.type === "select" ? descriptor.options.map((choice) => choice.id) : undefined;
+    const existingIndex = options.findIndex((option) => option.id === id);
+    if (existingIndex === -1 && offered === undefined) continue;
+    const chosen =
+      offered === undefined
+        ? targetEffort
+        : offered.includes(targetEffort)
+          ? targetEffort
+          : EFFORT_LADDER.slice(Math.max(0, EFFORT_LADDER.indexOf(targetEffort))).find((step) =>
+              offered.includes(step),
+            );
+    if (chosen === undefined) continue;
+    const currentValue = existingIndex === -1 ? undefined : options[existingIndex]?.value;
+    if (currentValue === chosen) return input.selection;
+    const nextOptions =
+      existingIndex === -1
+        ? [...options, { id, value: chosen }]
+        : options.map((option, index) =>
+            index === existingIndex ? { ...option, value: chosen } : option,
+          );
+    return { ...input.selection, options: nextOptions };
+  }
+  return input.selection;
+}
+
 function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
   const ids = EFFORT_OPTION_IDS[candidate.driver] ?? [];
   const descriptors =

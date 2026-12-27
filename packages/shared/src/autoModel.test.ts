@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  downshiftAutoWakeupSelection,
   isAutoOrchestratorOnlyTarget,
   isAutoStrongWorker,
   autoModelOptionDescriptors,
@@ -2449,5 +2450,141 @@ describe("maxEffortOptions", () => {
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/test")).toBeUndefined();
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/missing")).toBeUndefined();
     expect(maxEffortOptions(opencode(plainModel), "opencode/plain")).toBeUndefined();
+  });
+});
+
+describe("downshiftAutoWakeupSelection", () => {
+  const selection = (
+    instanceId: string,
+    model: string,
+    autoLevel: "low" | "medium" | "high",
+    effortId: string,
+    effortValue: string,
+  ): ModelSelection => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    model,
+    options: [
+      { id: effortId, value: effortValue },
+      { id: "auto", value: autoLevel },
+    ],
+  });
+
+  it("downshifts Auto high final wakeups to medium and intermediate wakeups to low", () => {
+    const high = selection("claudeAuto", "claude-opus-5-6", "high", "effort", "max");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: high,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "effort", value: "medium" },
+      { id: "auto", value: "high" },
+    ]);
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: high,
+        driver: "claudeAgent",
+        hasActiveSiblings: true,
+      }).options,
+    ).toEqual([
+      { id: "effort", value: "low" },
+      { id: "auto", value: "high" },
+    ]);
+  });
+
+  it("downshifts Auto medium wakeups to low across Claude, Codex, and Antigravity", () => {
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("codex", "gpt-6.2-sol", "medium", "reasoningEffort", "medium"),
+        driver: "codex",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "reasoningEffort", value: "low" },
+      { id: "auto", value: "medium" },
+    ]);
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("antigravity", "gemini-4-neon", "medium", "thought_level", "high"),
+        driver: "antigravity",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "thought_level", value: "low" },
+      { id: "auto", value: "medium" },
+    ]);
+  });
+
+  it("leaves non-Auto, Auto low, and non-live-effort drivers unchanged", () => {
+    const manual: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "high" }],
+    };
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: manual,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(manual);
+
+    const low = selection("claudeAuto", "claude-sonnet-5-6", "low", "effort", "low");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: low,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(low);
+
+    const opencodeHigh = selection("opencode", "opencode/beam-free", "high", "variant", "high");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: opencodeHigh,
+        driver: "opencode",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(opencodeHigh);
+  });
+
+  it("clamps to the lowest offered effort when a model does not advertise low", () => {
+    const provider = {
+      ...claude("antigravity", 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thought level",
+                type: "select" as const,
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider;
+
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("antigravity", "gemini-4-neon", "medium", "thought_level", "high"),
+        driver: "antigravity",
+        provider,
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "thought_level", value: "medium" },
+      { id: "auto", value: "medium" },
+    ]);
   });
 });
