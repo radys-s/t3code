@@ -10,6 +10,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   downshiftAutoWakeupSelection,
   isAutoOrchestratorOnlyTarget,
+  isCrossFamilyReviewModel,
+  pickCrossFamilyReviewer,
   isAutoStrongWorker,
   autoModelOptionDescriptors,
   maxEffortOptions,
@@ -2586,5 +2588,91 @@ describe("downshiftAutoWakeupSelection", () => {
       { id: "thought_level", value: "medium" },
       { id: "auto", value: "medium" },
     ]);
+  });
+});
+
+describe("pickCrossFamilyReviewer", () => {
+  const plainClaude = (id: string, usedPercent: number) =>
+    ({
+      ...claude(id, usedPercent, false),
+      displayName: `Claude ${id}`,
+    }) as unknown as ServerProvider;
+
+  const plainCodex = (id: string, usedPercent: number) =>
+    ({
+      ...claude(id, usedPercent, false),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: `Codex ${id}`,
+      models: [
+        {
+          slug: "gpt-6-luna",
+          name: "GPT-6 Luna",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Effort",
+                type: "select" as const,
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    }) as unknown as ServerProvider;
+
+  it("picks a different driver family at medium effort when spare quota is available", () => {
+    const pick = pickCrossFamilyReviewer({
+      providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+      parentDriver: "claudeAgent",
+      now,
+      blocked: () => false,
+    });
+    expect(pick).toEqual({
+      instanceId: "codexA",
+      model: "gpt-6-luna",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+
+    const reverse = pickCrossFamilyReviewer({
+      providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+      parentDriver: "codex",
+      now,
+      blocked: () => false,
+    });
+    expect(reverse?.instanceId).toBe("claudeA");
+    expect(reverse?.model).toBe("claude-sonnet-5-6");
+  });
+
+  it("returns null when cross-family accounts lack spare quota or are blocked", () => {
+    expect(
+      pickCrossFamilyReviewer({
+        providers: [plainClaude("claudeA", 10), plainCodex("codexA", 85)],
+        parentDriver: "claudeAgent",
+        now,
+        blocked: () => false,
+      }),
+    ).toBeNull();
+
+    expect(
+      pickCrossFamilyReviewer({
+        providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+        parentDriver: "claudeAgent",
+        now,
+        blocked: (id) => id === "codexA",
+      }),
+    ).toBeNull();
+  });
+
+  it("never classifies Opus or Fable as cross-family review models", () => {
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-opus-5-6")).toBe(false);
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-fable-5-2")).toBe(false);
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-sonnet-5-6")).toBe(true);
+    expect(isCrossFamilyReviewModel("codex", "gpt-6-luna")).toBe(true);
   });
 });

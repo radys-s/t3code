@@ -541,6 +541,7 @@ export function autoOrchestratorNote(
     input.strong && level === "high"
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
+    'For large or risky diffs (~100+ lines, auth/concurrency/data-loss, pre-PR), delegate_task with role "review" and target omitted picks a cross-family reviewer when quota allows (diff and touched files only).',
     "If an `auto` skill is installed, follow it; without one, keep private code off free models.",
     AUTO_REPLY_NOTE,
   ].join(" ");
@@ -1097,6 +1098,67 @@ export function pickSuperWorker(input: {
     }))
     .sort((a, b) => a.held - b.held || a.used - b.used);
   return best ? { instanceId: best.provider.instanceId, model: input.model } : null;
+}
+
+/** Max concurrent cross-family strong review workers per Auto parent thread. */
+export const AUTO_CROSS_REVIEW_LIMIT = 1;
+
+const CROSS_FAMILY_REVIEW_CANDIDATES: ReadonlyArray<AutoCandidate> = [
+  claude(SONNET_MODEL, "medium"),
+  codex(SUPER_LUNA_MODEL, "medium"),
+  codex("gpt-6.2-sol", "medium"),
+  { driver: "antigravity", model: "gemini-4-neon", effort: "medium" },
+  { driver: "antigravity", model: PRIVATE_WORKER_MODEL, effort: "medium" },
+];
+
+export function isCrossFamilyReviewModel(driver: string | undefined, model: string): boolean {
+  return CROSS_FAMILY_REVIEW_CANDIDATES.some(
+    (candidate) => candidate.driver === driver && candidate.model === model,
+  );
+}
+
+/**
+ * Picks a strong reviewer from a different driver family than the Auto parent (Claude <-> Codex
+ * <-> Antigravity) at medium effort, gated by the same spare-quota floor as Super workers.
+ * Returns null when no cross-family account has room so the caller falls back to free workers.
+ */
+export function pickCrossFamilyReviewer(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly parentDriver: string | undefined;
+  readonly now: number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+}):
+  | (AutoWorkerPick & {
+      readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
+    })
+  | null {
+  if (input.parentDriver === undefined) return null;
+  for (const candidate of CROSS_FAMILY_REVIEW_CANDIDATES) {
+    if (candidate.driver === input.parentDriver) continue;
+    const pool = autoQuotaPool(candidate.driver, candidate.model);
+    const [best] = input.providers
+      .filter(
+        (provider) =>
+          provider.driver === candidate.driver &&
+          provider.models.some((model) => model.slug === candidate.model) &&
+          superWorkerHasRoom(provider, candidate.model, input.now) &&
+          !input.blocked(provider.instanceId, pool),
+      )
+      .map((provider) => ({
+        provider,
+        held: hasOwnAllowance(provider, FABLE_MODEL) ? 1 : 0,
+        used: peakUsedPercent(provider, candidate.model, input.now) ?? 0,
+      }))
+      .sort((a, b) => a.held - b.held || a.used - b.used);
+    if (!best) continue;
+    const options = effortOptions(best.provider, candidate, false);
+    return {
+      instanceId: best.provider.instanceId,
+      model: candidate.model,
+      ...(options === undefined ? {} : { options }),
+    };
+  }
+  return null;
 }
 
 /** Whether an Auto thread's worker may run `model`: on OpenCode only the free models its mode allows. */
