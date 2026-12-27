@@ -1886,6 +1886,57 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("denies native subagents when creating a delegated worker session", () =>
+    Effect.gen(function* () {
+      const permissions = [
+        rule("*", "*", "allow"),
+        rule("t3-code-*", "*", "deny"),
+        rule("t3-code-d8778c444e6bb764_*", "*", "allow"),
+        rule("t3u-*", "*", "deny"),
+        rule("subagent", "*", "deny"),
+      ];
+      const h = yield* openHarness([
+        ...opening,
+        ...reqData(
+          "session.create",
+          {
+            location: { directory: WORK },
+            model: { providerID: "opencode", id: "big-pickle" },
+            permissions,
+          },
+          sessionInfo({ permissions }),
+        ),
+      ]);
+      const created = yield* h.ensureThread({
+        threadId: ThreadId.make("thread:delegated-task:mcp:1"),
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      assert.equal(created.currentProviderThread().nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
+  it.effect("denies native subagents before switching to a free OpenRouter model", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...req("session.update", {
+          sessionID: SESSION,
+          permissions: [...t3Rules, rule("subagent", "*", "deny")],
+        }),
+        ...req("session.switchModel", {
+          sessionID: SESSION,
+          model: { providerID: "openrouter", id: "scaledown/toolcall:free" },
+        }),
+        ...promptSeq(),
+        execOk(),
+      ]);
+      const { terminal } = yield* thread.turn("hi", {
+        modelSelection: { instanceId, model: "openrouter/scaledown/toolcall:free" },
+      });
+      assert.equal(terminal.status, "completed");
+    }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [
