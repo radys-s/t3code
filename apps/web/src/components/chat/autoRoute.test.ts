@@ -61,6 +61,36 @@ describe("describeAutoRoute", () => {
     expect(describeAutoRoute({ entries, model: "auto-medium", now })).toBeNull();
   });
 
+  it("names Neon on a login that reports its weekly usage", () => {
+    const paid = {
+      ...provider(
+        "antigravity",
+        "Antigravity A",
+        "antigravity",
+        [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
+        0,
+      ),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly" as const,
+            label: "Weekly",
+            usedPercent: 5,
+            resetsAt: new Date(now + 6 * 24 * 3600000).toISOString(),
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ],
+      },
+    };
+    const entries = deriveProviderInstanceEntries([paid]);
+    expect(describeAutoRoute({ entries, model: "auto-medium", now })).toMatchObject({
+      driverKind: "antigravity",
+      label: expect.stringMatching(/Neon \(Antigravity A\)$/),
+    });
+  });
+
   it("shows Antigravity B when A is cooling down", () => {
     const accounts = ["A", "B"].map((letter) => ({
       ...provider(

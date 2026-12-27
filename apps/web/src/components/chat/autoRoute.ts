@@ -8,6 +8,7 @@ import {
   AUTO_WINDOW_ID_PREFIX,
   autoQuotaPool,
   isAdaptiveAutoSelection,
+  providerDailyCap,
   resolveAutoModelSelection,
 } from "@t3tools/shared/autoModel";
 
@@ -71,8 +72,10 @@ export function describeAutoRoute(input: {
   );
   const model = entry?.models.find((candidate) => candidate.slug === resolution.selection.model);
   if (!entry || !model) return null;
+  // A login on a daily turn budget is only predictable once the server has sent that budget.
   if (
     entry.driverKind === "antigravity" &&
+    providerDailyCap(entry.snapshot, model.slug) !== undefined &&
     !budgets.has(`${entry.instanceId}:${autoQuotaPool(entry.driverKind, model.slug)}`)
   )
     return null;
