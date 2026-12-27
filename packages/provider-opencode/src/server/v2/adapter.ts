@@ -427,12 +427,23 @@ interface UserToolRules {
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
+// Free OpenRouter models share an API key with paid models and can pass an arbitrary paid model
+// to OpenCode's subagent tool; delegated workers must also do their own work without subagents.
+const shouldDenyNativeSubagent = (
+  appThreadId: string | null,
+  model: ModelRef | undefined,
+): boolean =>
+  (appThreadId !== null && appThreadId.startsWith("thread:delegated-task:")) ||
+  (model?.providerID === "openrouter" &&
+    (model.id === "openrouter/free" || model.id.endsWith(":free")));
+
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
+  denySubagent: boolean,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -461,6 +472,7 @@ const sessionRules = (
     resource: name,
     effect: "deny",
   })),
+  ...(denySubagent ? [rule("subagent", "deny")] : []),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -4663,7 +4675,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "model">,
       policy: RulesPolicy,
       appThreadId: string | null,
       registered: ReadonlyArray<{ readonly name: string }> = [],
@@ -4696,12 +4708,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .filter((name) => !mcpServers.includes(name)),
           disabledSkills: tools?.disabledSkills ?? [],
         },
+        shouldDenyNativeSubagent(appThreadId, thread.model),
       );
     });
 
-    const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
+    const writeRules = Effect.fnUntraced(function* (
+      state: ThreadState,
+      policy: RulesPolicy,
+      model = state.model,
+    ) {
       const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
+      const rules = yield* rulesFor(
+        { ...state, model },
+        policy,
+        root.providerThread.appThreadId,
+        root.userMcp,
+      );
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -5651,7 +5673,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent: "build", grants: [], model },
             policy,
             threadInput.threadId,
           );
@@ -5843,7 +5865,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 state.agent = agent;
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
-              yield* writeRules(state, turnInput.runtimePolicy);
+              yield* writeRules(state, turnInput.runtimePolicy, model);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
