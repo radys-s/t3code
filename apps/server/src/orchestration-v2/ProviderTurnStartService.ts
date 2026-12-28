@@ -517,7 +517,6 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const loadSkillRouteNote = yield* makeSkillRouteNoteLoader;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const adapters = yield* Effect.serviceOption(ProviderAdapterRegistry.ProviderAdapterRegistryV2);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
@@ -3437,9 +3436,11 @@ export const layer: Layer.Layer<
           ProviderDriverKind.make("opencode"),
         );
       let workerNote = "";
-      if (freeWorkers && Option.isSome(registry) && Option.isSome(adapters)) {
+      if (freeWorkers && Option.isSome(providerRegistry) && Option.isSome(adapters)) {
         const pool = yield* loadLocalWorkerPool({
-          providers: (yield* registry.value.getProviders).filter((p) => p.driver === "opencode"),
+          providers: (yield* providerRegistry.value.getProviders).filter(
+            (p) => p.driver === "opencode",
+          ),
           adapterIds: new Set(yield* adapters.value.list()),
           projectId: projection.thread.projectId,
           isEnabledForProject: ({ projectId, instanceId }) =>
@@ -3838,7 +3839,9 @@ export const layer: Layer.Layer<
             task.completionDelivery?.state !== "disposed" &&
             (task.status === "pending" || task.status === "running" || task.status === "waiting"),
         );
-        const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+        const providers = Option.isSome(providerRegistry)
+          ? yield* providerRegistry.value.getProviders
+          : [];
         const provider = providers.find(
           (candidate) => candidate.instanceId === run.modelSelection.instanceId,
         );
