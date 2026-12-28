@@ -33,6 +33,22 @@ describe("workerBench", () => {
     expect(bench).toEqual({ pool: model, untilMs: nowMs + 30 * 60_000 });
   });
 
+  it("benches a model briefly when its service is overloaded", () => {
+    const model = "openrouter/recursive/flint-v1.1:free";
+    const bench = workerBench({
+      provider: opencode,
+      model,
+      nowMs,
+      // OpenCode types every HTTP 429 as a rate limit; the adapter tells an overload apart.
+      failure: {
+        errorClass: "provider_error",
+        errorCode: "provider.rate-limit",
+        error: "Provider returned error",
+      },
+    });
+    expect(bench).toEqual({ pool: model, untilMs: nowMs + 5 * 60_000 });
+  });
+
   it("follows a reported reset over the Zen default", () => {
     const resetAt = "2026-12-22T14:00:00.000Z";
     const bench = workerBench({

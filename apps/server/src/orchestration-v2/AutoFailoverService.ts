@@ -18,20 +18,18 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { autoWorkerBench, type WorkerFailureFacts, workerBench } from "./AutoWorkerBench.ts";
+import {
+  autoWorkerBench,
+  CAPACITY_CODES,
+  type WorkerFailureFacts,
+  workerBench,
+} from "./AutoWorkerBench.ts";
 import { configureAutoRoutingState, liftResetCooldowns, markAutoCooldown } from "./AutoCooldown.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as WorkerModelFallbackService from "./WorkerModelFallbackService.ts";
 
 export { autoWorkerBench } from "./AutoWorkerBench.ts";
 
-/** Failures that mean "this account has no room right now", besides the usage_limit class. */
-const CAPACITY_CODES: ReadonlySet<string> = new Set([
-  "UNAVAILABLE",
-  "RESOURCE_EXHAUSTED",
-  "api_error_529",
-  "overloaded_error",
-]);
 /** A cancelled or unpaid plan: the login still looks valid, but turns on its paid models fail. */
 const LAPSED_PLAN_ERROR =
   /can.t use your Claude subscription|model is not supported when using Codex with a ChatGPT account/i;

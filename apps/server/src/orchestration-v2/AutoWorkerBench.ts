@@ -14,11 +14,13 @@ import {
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 
 /** Failures that mean "this account has no room right now", besides the usage_limit class. */
-const CAPACITY_CODES: ReadonlySet<string> = new Set([
+export const CAPACITY_CODES: ReadonlySet<string> = new Set([
   "UNAVAILABLE",
   "RESOURCE_EXHAUSTED",
   "api_error_529",
   "overloaded_error",
+  // OpenCode's code for any HTTP 429; without the usage_limit class the service is overloaded.
+  "provider.rate-limit",
 ]);
 /** A cancelled or unpaid Claude plan: its token still looks valid, but every turn fails. */
 const LAPSED_PLAN_ERROR = /can.t use your Claude subscription/i;

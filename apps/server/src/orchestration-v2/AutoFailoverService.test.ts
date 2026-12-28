@@ -87,10 +87,13 @@ describe("autoFailoverPlan", () => {
     expect(plan(shell({ usageLimitResetAt: resetAt }))?.cooldownUntilMs).toBe(Date.parse(resetAt));
   });
 
-  it("fails over on no-capacity errors for a short bench", () => {
-    const result = plan(shell({ lastErrorClass: "provider_error", lastErrorCode: "UNAVAILABLE" }));
-    expect(result?.cooldownUntilMs).toBe(now + 5 * 60_000);
-  });
+  it.each(["UNAVAILABLE", "provider.rate-limit"])(
+    "fails over on a no-capacity error (%s) for a short bench",
+    (lastErrorCode) => {
+      const result = plan(shell({ lastErrorClass: "provider_error", lastErrorCode }));
+      expect(result?.cooldownUntilMs).toBe(now + 5 * 60_000);
+    },
+  );
 
   it("benches a lapsed Claude plan like a limit without a reset", () => {
     // A cancelled plan's token still says "pro", so Auto kept picking it and every turn failed.
