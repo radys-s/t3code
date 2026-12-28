@@ -268,7 +268,7 @@ function MachineChipButton({ chip }: { readonly chip: MachineChip }) {
       ? chip.loading
         ? gt`${{ machine: chip.name }}: waiting for data`
         : gt`${{ machine: chip.name }}: offline or no data`
-      : gt`${{ machine: chip.name }}: ${{ working: status.working }} working, ${{ open: status.open }} open, ${{ free: gigabytes(status.memory.availableBytes) }} free, {more, plural, =0 {no room for more agents} one {room for # more agent} other {room for # more agents}}`;
+      : gt`${{ machine: chip.name }}: ${{ working: status.working }} working, ${{ open: status.open }} open, ${{ free: gigabytes(status.memory.availableBytes) }} free, ${plural({ count: capacity.more }, { "=0": "no room for more agents", one: part`room for ${{ count: capacity.more }} more agent`, other: part`room for ${{ count: capacity.more }} more agents` })}`;
   return (
     <Popover>
       <PopoverTrigger

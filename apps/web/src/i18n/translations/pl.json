@@ -13998,7 +13998,7 @@
   "ab417a3c6b2f1bc5": "No agents are open.",
   "4b73fd6461893bde": [["machine"], ": waiting for data"],
   "4ef37760b6ebfec0": [["machine"], ": offline or no data"],
-  "91b15bd3b7db0273": [["machine"], ": ", ["working"], " working, ", ["open"], " open, ", ["free"], " free, {more, plural, =0 {no room for more agents} one {room for # more agent} other {room for # more agents}}"],
+  "03c1e815208aacff": [["machine"], ": ", ["working"], " working, ", ["open"], " open, ", ["free"], " free, ", ["count", "plural", { "=0": "no room for more agents", "one": ["room for ", ["count"], " more agent"], "other": ["room for ", ["count"], " more agents"] }]],
   "709c52f644d0a54d": "off",
   "b14ad8966759fa03": [["machine"], " is offline or sent no data."],
   "ca4c9a2f87404e30": "Machines",

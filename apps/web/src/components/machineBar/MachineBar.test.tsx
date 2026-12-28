@@ -61,3 +61,12 @@ function renderBar(reportedMinutesAgo: number, working: number): string {
 it("shows a machine that went silent ten minutes ago as off east of UTC", () => {
   expect(renderBar(10, 1)).toContain('aria-label="Hub: offline or no data"');
 });
+
+it("tells screen readers how many more agents a machine has room for", () => {
+  expect(renderBar(0, 1)).toContain(
+    'aria-label="hub: 1 working, 0 open, 6.0 GB free, room for 1 more agent"',
+  );
+  expect(renderBar(0, 2)).toContain(
+    'aria-label="hub: 2 working, 0 open, 6.0 GB free, no room for more agents"',
+  );
+});
