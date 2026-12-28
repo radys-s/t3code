@@ -541,6 +541,7 @@ export function autoOrchestratorNote(
     input.strong && level === "high"
       ? AUTO_SUPER_NOTE
       : "Codex and Claude models are never workers: when no free worker has room, do the piece yourself.",
+    'For large or risky diffs (~100+ lines, auth/concurrency/data-loss, pre-PR), delegate_task with role "review" and target omitted picks a cross-family reviewer when quota allows (diff and touched files only).',
     "If an `auto` skill is installed, follow it; without one, keep private code off free models.",
     AUTO_REPLY_NOTE,
   ].join(" ");
@@ -859,6 +860,59 @@ export function maxEffortOptions(provider: ServerProvider | undefined, model: st
   return undefined;
 }
 
+/** Drivers whose adapters apply per-turn effort changes without restarting the native session. */
+const LIVE_EFFORT_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
+
+/**
+ * Downshifts reasoning effort for an Auto thread's delegated-completion wakeup turn without
+ * mutating the thread's saved Auto level or forcing a session restart.
+ */
+export function downshiftAutoWakeupSelection(input: {
+  readonly selection: ModelSelection;
+  readonly driver: string;
+  readonly provider?: ServerProvider | undefined;
+  readonly hasActiveSiblings: boolean;
+}): ModelSelection {
+  const level = routedAutoLevel(input.selection);
+  if (level === undefined || level === "low") return input.selection;
+  if (!LIVE_EFFORT_DRIVERS.has(input.driver)) return input.selection;
+  const effortIds = EFFORT_OPTION_IDS[input.driver] ?? [];
+  if (effortIds.length === 0) return input.selection;
+
+  const targetEffort = level === "high" && !input.hasActiveSiblings ? "medium" : "low";
+  const descriptors =
+    input.provider?.models.find((entry) => entry.slug === input.selection.model)?.capabilities
+      ?.optionDescriptors ?? [];
+  const options = input.selection.options ?? [];
+
+  for (const id of effortIds) {
+    const descriptor = descriptors.find((entry) => entry.id === id);
+    const offered =
+      descriptor?.type === "select" ? descriptor.options.map((choice) => choice.id) : undefined;
+    const existingIndex = options.findIndex((option) => option.id === id);
+    if (existingIndex === -1 && offered === undefined) continue;
+    const chosen =
+      offered === undefined
+        ? targetEffort
+        : offered.includes(targetEffort)
+          ? targetEffort
+          : EFFORT_LADDER.slice(Math.max(0, EFFORT_LADDER.indexOf(targetEffort))).find((step) =>
+              offered.includes(step),
+            );
+    if (chosen === undefined) continue;
+    const currentValue = existingIndex === -1 ? undefined : options[existingIndex]?.value;
+    if (currentValue === chosen) return input.selection;
+    const nextOptions =
+      existingIndex === -1
+        ? [...options, { id, value: chosen }]
+        : options.map((option, index) =>
+            index === existingIndex ? { ...option, value: chosen } : option,
+          );
+    return { ...input.selection, options: nextOptions };
+  }
+  return input.selection;
+}
+
 function effortOptions(provider: ServerProvider, candidate: AutoCandidate, planning: boolean) {
   const ids = EFFORT_OPTION_IDS[candidate.driver] ?? [];
   const descriptors =
@@ -1047,6 +1101,67 @@ export function pickSuperWorker(input: {
     }))
     .sort((a, b) => a.held - b.held || a.used - b.used);
   return best ? { instanceId: best.provider.instanceId, model: input.model } : null;
+}
+
+/** Max concurrent cross-family strong review workers per Auto parent thread. */
+export const AUTO_CROSS_REVIEW_LIMIT = 1;
+
+const CROSS_FAMILY_REVIEW_CANDIDATES: ReadonlyArray<AutoCandidate> = [
+  claude(SONNET_MODEL, "medium"),
+  codex(SUPER_LUNA_MODEL, "medium"),
+  codex("gpt-6.2-sol", "medium"),
+  { driver: "antigravity", model: "gemini-4-neon", effort: "medium" },
+  { driver: "antigravity", model: PRIVATE_WORKER_MODEL, effort: "medium" },
+];
+
+export function isCrossFamilyReviewModel(driver: string | undefined, model: string): boolean {
+  return CROSS_FAMILY_REVIEW_CANDIDATES.some(
+    (candidate) => candidate.driver === driver && candidate.model === model,
+  );
+}
+
+/**
+ * Picks a strong reviewer from a different driver family than the Auto parent (Claude <-> Codex
+ * <-> Antigravity) at medium effort, gated by the same spare-quota floor as Super workers.
+ * Returns null when no cross-family account has room so the caller falls back to free workers.
+ */
+export function pickCrossFamilyReviewer(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly parentDriver: string | undefined;
+  readonly now: number;
+  readonly blocked: (instanceId: string, pool: string) => boolean;
+}):
+  | (AutoWorkerPick & {
+      readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
+    })
+  | null {
+  if (input.parentDriver === undefined) return null;
+  for (const candidate of CROSS_FAMILY_REVIEW_CANDIDATES) {
+    if (candidate.driver === input.parentDriver) continue;
+    const pool = autoQuotaPool(candidate.driver, candidate.model);
+    const [best] = input.providers
+      .filter(
+        (provider) =>
+          provider.driver === candidate.driver &&
+          provider.models.some((model) => model.slug === candidate.model) &&
+          superWorkerHasRoom(provider, candidate.model, input.now) &&
+          !input.blocked(provider.instanceId, pool),
+      )
+      .map((provider) => ({
+        provider,
+        held: hasOwnAllowance(provider, FABLE_MODEL) ? 1 : 0,
+        used: peakUsedPercent(provider, candidate.model, input.now) ?? 0,
+      }))
+      .sort((a, b) => a.held - b.held || a.used - b.used);
+    if (!best) continue;
+    const options = effortOptions(best.provider, candidate, false);
+    return {
+      instanceId: best.provider.instanceId,
+      model: candidate.model,
+      ...(options === undefined ? {} : { options }),
+    };
+  }
+  return null;
 }
 
 /** Whether an Auto thread's worker may run `model`: on OpenCode only the free models its mode allows. */

@@ -76,10 +76,12 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
+  AUTO_CROSS_REVIEW_LIMIT,
   AUTO_WORKER_DRIVERS,
   isAutoClaudeWorkerModel,
   isAutoOrchestratorOnlyTarget,
   isAutoWorkerModelAllowed,
+  isCrossFamilyReviewModel,
   isPaidOpencodeModel,
   AUTO_SUPER_WORKER_LIMIT,
   isAutoModelSelection,
@@ -90,6 +92,7 @@ import {
   isSwarmAutoSelection,
   NO_TRAINING_FREE_MODELS,
   SCHOOL_WORKER_MODEL,
+  pickCrossFamilyReviewer,
   pickReviewWorker,
   pickSuperWorker,
   REVIEW_WORKER_MODEL,
@@ -2080,6 +2083,53 @@ const make = Effect.gen(function* () {
     return { ...rest, providerInstanceId: ProviderInstanceId.make(pick.instanceId) };
   });
 
+  const crossFamilyReviewTarget = Effect.fn("OrchestratorMcpService.crossFamilyReviewTarget")(
+    function* (
+      providers: ReadonlyArray<ServerProvider>,
+      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    ) {
+      const parentDriver = providers.find(
+        (provider) => provider.instanceId === parent.thread.modelSelection.instanceId,
+      )?.driver;
+      if (parentDriver === undefined) return null;
+      const { subagents } = yield* loadThreadRecords(parent.thread.id, ["subagents"]);
+      const running = subagents.filter(
+        (task) =>
+          isOrchestrationV2WorkActive(task.status) &&
+          task.driver !== parentDriver &&
+          isCrossFamilyReviewModel(task.driver, task.modelSelection?.model ?? task.model ?? ""),
+      ).length;
+      if (running >= AUTO_CROSS_REVIEW_LIMIT) return null;
+      const adapterIds = yield* loadOrchestrationCapableInstanceIds();
+      const enabled: Array<ServerProvider> = [];
+      for (const provider of providers) {
+        if (
+          provider.driver !== parentDriver &&
+          providerConstraints(provider, adapterIds.has(provider.instanceId)).length === 0 &&
+          (yield* threadManagement.isProviderInstanceEnabledForProject({
+            projectId: parent.thread.projectId,
+            instanceId: provider.instanceId,
+          }))
+        ) {
+          enabled.push(provider);
+        }
+      }
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const pick = pickCrossFamilyReviewer({
+        providers: enabled,
+        parentDriver,
+        now,
+        blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+      });
+      if (pick === null) return null;
+      return {
+        providerInstanceId: ProviderInstanceId.make(pick.instanceId),
+        model: pick.model,
+        ...(pick.options === undefined ? {} : { options: pick.options }),
+      };
+    },
+  );
+
   const autoWorkerTarget = Effect.fn("OrchestratorMcpService.autoWorkerTarget")(function* (
     requested: OrchestratorMcpTarget | undefined,
     providers: ReadonlyArray<ServerProvider>,
@@ -2169,20 +2219,26 @@ const make = Effect.gen(function* () {
       target?.providerInstanceId !== undefined ||
       target?.model !== undefined ||
       (target?.driverKind !== undefined && target.driverKind !== "opencode");
-    const reviewer =
+    const picksReviewer =
       role === "review" &&
       !namesReviewer &&
       !swarm &&
-      isAutoModelSelection(parent.thread.modelSelection)
-        ? pickReviewWorker({
-            providers: pool.healthy,
-            leadModel: parent.thread.modelSelection.model,
-            now,
-            turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
-            blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
-            running: runningWorkers((model) => model === REVIEW_WORKER_MODEL),
-          })
-        : null;
+      isAutoModelSelection(parent.thread.modelSelection);
+    const reviewer = picksReviewer
+      ? pickReviewWorker({
+          providers: pool.healthy,
+          leadModel: parent.thread.modelSelection.model,
+          now,
+          turnsToday: (instanceId, pool) => autoTurnsToday(instanceId, pool, now),
+          blocked: (instanceId, pool) => isAutoCoolingDown(instanceId, pool, now),
+          running: runningWorkers((model) => model === REVIEW_WORKER_MODEL),
+        })
+      : null;
+    // Neon cannot review its own family's work or without quota: another strong family does.
+    if (picksReviewer && reviewer === null && requested === undefined) {
+      const strongReviewer = yield* crossFamilyReviewTarget(providers, parent);
+      if (strongReviewer !== null) return strongReviewer;
+    }
     const workerDriver = untargeted && pool.enabledDrivers.has("opencode") ? "opencode" : driver;
     const pick =
       reviewer ??
@@ -3739,9 +3795,19 @@ const make = Effect.gen(function* () {
       );
       const targetDriver = targetProvider?.driver;
       const superParent = isSuperAutoSelection(parent.thread.modelSelection);
+      const parentDriver = providers.find(
+        (provider) => provider.instanceId === parent.thread.modelSelection.instanceId,
+      )?.driver;
+      const crossFamilyReviewAllowed =
+        input.role === "review" &&
+        input.target === undefined &&
+        targetDriver !== undefined &&
+        targetDriver !== parentDriver &&
+        isCrossFamilyReviewModel(targetDriver, target.modelSelection.model);
       if (
         !isRetryOfAcceptedDelegation &&
         autoParent &&
+        !crossFamilyReviewAllowed &&
         isAutoOrchestratorOnlyTarget(targetDriver, target.modelSelection.model, superParent)
       ) {
         return yield* failure("invalid_request", AUTO_ORCHESTRATOR_REFUSAL);

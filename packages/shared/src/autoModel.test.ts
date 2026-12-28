@@ -8,7 +8,10 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  downshiftAutoWakeupSelection,
   isAutoOrchestratorOnlyTarget,
+  isCrossFamilyReviewModel,
+  pickCrossFamilyReviewer,
   isAutoStrongWorker,
   autoModelOptionDescriptors,
   maxEffortOptions,
@@ -2498,5 +2501,227 @@ describe("maxEffortOptions", () => {
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/test")).toBeUndefined();
     expect(maxEffortOptions(opencode(variantModel(["fast"])), "opencode/missing")).toBeUndefined();
     expect(maxEffortOptions(opencode(plainModel), "opencode/plain")).toBeUndefined();
+  });
+});
+
+describe("downshiftAutoWakeupSelection", () => {
+  const selection = (
+    instanceId: string,
+    model: string,
+    autoLevel: "low" | "medium" | "high",
+    effortId: string,
+    effortValue: string,
+  ): ModelSelection => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    model,
+    options: [
+      { id: effortId, value: effortValue },
+      { id: "auto", value: autoLevel },
+    ],
+  });
+
+  it("downshifts Auto high final wakeups to medium and intermediate wakeups to low", () => {
+    const high = selection("claudeAuto", "claude-opus-5-6", "high", "effort", "max");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: high,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "effort", value: "medium" },
+      { id: "auto", value: "high" },
+    ]);
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: high,
+        driver: "claudeAgent",
+        hasActiveSiblings: true,
+      }).options,
+    ).toEqual([
+      { id: "effort", value: "low" },
+      { id: "auto", value: "high" },
+    ]);
+  });
+
+  it("downshifts Auto medium wakeups to low across Claude, Codex, and Antigravity", () => {
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("codex", "gpt-6.2-sol", "medium", "reasoningEffort", "medium"),
+        driver: "codex",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "reasoningEffort", value: "low" },
+      { id: "auto", value: "medium" },
+    ]);
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("antigravity", "gemini-4-neon", "medium", "thought_level", "high"),
+        driver: "antigravity",
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "thought_level", value: "low" },
+      { id: "auto", value: "medium" },
+    ]);
+  });
+
+  it("leaves non-Auto, Auto low, and non-live-effort drivers unchanged", () => {
+    const manual: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "high" }],
+    };
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: manual,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(manual);
+
+    const low = selection("claudeAuto", "claude-sonnet-5-6", "low", "effort", "low");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: low,
+        driver: "claudeAgent",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(low);
+
+    const opencodeHigh = selection("opencode", "opencode/beam-free", "high", "variant", "high");
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: opencodeHigh,
+        driver: "opencode",
+        hasActiveSiblings: false,
+      }),
+    ).toBe(opencodeHigh);
+  });
+
+  it("clamps to the lowest offered effort when a model does not advertise low", () => {
+    const provider = {
+      ...claude("antigravity", 0, false),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thought level",
+                type: "select" as const,
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider;
+
+    expect(
+      downshiftAutoWakeupSelection({
+        selection: selection("antigravity", "gemini-4-neon", "medium", "thought_level", "high"),
+        driver: "antigravity",
+        provider,
+        hasActiveSiblings: false,
+      }).options,
+    ).toEqual([
+      { id: "thought_level", value: "medium" },
+      { id: "auto", value: "medium" },
+    ]);
+  });
+});
+
+describe("pickCrossFamilyReviewer", () => {
+  const plainClaude = (id: string, usedPercent: number) =>
+    ({
+      ...claude(id, usedPercent, false),
+      displayName: `Claude ${id}`,
+    }) as unknown as ServerProvider;
+
+  const plainCodex = (id: string, usedPercent: number) =>
+    ({
+      ...claude(id, usedPercent, false),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: `Codex ${id}`,
+      models: [
+        {
+          slug: "gpt-6-luna",
+          name: "GPT-6 Luna",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Effort",
+                type: "select" as const,
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    }) as unknown as ServerProvider;
+
+  it("picks a different driver family at medium effort when spare quota is available", () => {
+    const pick = pickCrossFamilyReviewer({
+      providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+      parentDriver: "claudeAgent",
+      now,
+      blocked: () => false,
+    });
+    expect(pick).toEqual({
+      instanceId: "codexA",
+      model: "gpt-6-luna",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+
+    const reverse = pickCrossFamilyReviewer({
+      providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+      parentDriver: "codex",
+      now,
+      blocked: () => false,
+    });
+    expect(reverse?.instanceId).toBe("claudeA");
+    expect(reverse?.model).toBe("claude-sonnet-5-6");
+  });
+
+  it("returns null when cross-family accounts lack spare quota or are blocked", () => {
+    expect(
+      pickCrossFamilyReviewer({
+        providers: [plainClaude("claudeA", 10), plainCodex("codexA", 85)],
+        parentDriver: "claudeAgent",
+        now,
+        blocked: () => false,
+      }),
+    ).toBeNull();
+
+    expect(
+      pickCrossFamilyReviewer({
+        providers: [plainClaude("claudeA", 10), plainCodex("codexA", 20)],
+        parentDriver: "claudeAgent",
+        now,
+        blocked: (id) => id === "codexA",
+      }),
+    ).toBeNull();
+  });
+
+  it("never classifies Opus or Fable as cross-family review models", () => {
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-opus-5-6")).toBe(false);
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-fable-5-2")).toBe(false);
+    expect(isCrossFamilyReviewModel("claudeAgent", "claude-sonnet-5-6")).toBe(true);
+    expect(isCrossFamilyReviewModel("codex", "gpt-6-luna")).toBe(true);
   });
 });

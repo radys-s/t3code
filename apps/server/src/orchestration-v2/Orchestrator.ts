@@ -503,6 +503,39 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+/** Max wait for straggler siblings in an Auto delegated-task batch before releasing finished results. */
+export const DELEGATED_COMPLETION_BATCH_TIMEOUT_MS = 90_000;
+
+/**
+ * Holds an Auto thread's delegated-completion wake while sibling tasks from the same parent turn
+ * are still running, releasing immediately on any failure/cancel or waiting (question/approval) sibling.
+ */
+export function shouldHoldDelegatedCompletionBatch(input: {
+  readonly modelSelection: ModelSelection | null | undefined;
+  readonly parentRunId: RunId;
+  readonly deliveryTaskIds: ReadonlyArray<NodeId>;
+  readonly subagents: ReadonlyArray<
+    Pick<OrchestrationV2Subagent, "id" | "origin" | "runId" | "status" | "completionDelivery">
+  >;
+}): boolean {
+  if (!isAutoModelSelection(input.modelSelection)) return false;
+  const delivered = new Set(input.deliveryTaskIds);
+  let hasActiveSibling = false;
+  for (const task of input.subagents) {
+    if (task.origin !== "app_owned" || task.runId !== input.parentRunId) continue;
+    if (delivered.has(task.id)) {
+      if (task.status !== "completed") return false;
+      continue;
+    }
+    if (task.completionDelivery?.state === "disposed") continue;
+    if (task.status === "waiting") return false;
+    if (isOrchestrationV2WorkActive(task.status)) {
+      hasActiveSibling = true;
+    }
+  }
+  return hasActiveSibling;
+}
+
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
@@ -2422,9 +2455,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
-  const offerDelegatedCompletionDelivery =
+  const delegatedBatchWakeTimers = yield* FiberMap.make<string>();
+
+  const offerDelegatedCompletionDeliveryNow =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
+    Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      parentRunId: RunId,
+      expectedGeneration?: number,
+    ) {
       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runIds: [parentRunId],
       });
@@ -2437,7 +2476,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         delivery == null ||
         delivery.taskIds.length === 0 ||
         controls.thread.archivedAt !== null ||
-        controls.thread.deletedAt !== null
+        controls.thread.deletedAt !== null ||
+        (expectedGeneration !== undefined && delivery.generation !== expectedGeneration)
       )
         return;
       const messages = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
@@ -2480,6 +2520,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: delivery.messageId,
         },
       });
+    });
+
+  const offerDelegatedCompletionDelivery =
+    /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
+    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
+      const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [parentRunId],
+      });
+      const parentRun = controls.runs[0];
+      const cohort = parentRun?.delegatedCompletion;
+      const delivery = cohort?.delivery;
+      if (
+        parentRun === undefined ||
+        cohort?.disposition !== "open" ||
+        delivery == null ||
+        delivery.taskIds.length === 0 ||
+        controls.thread.archivedAt !== null ||
+        controls.thread.deletedAt !== null
+      )
+        return;
+      const batchKey = `${threadId}:${parentRunId}:${delivery.generation}`;
+      if (isAutoModelSelection(controls.thread.modelSelection)) {
+        const messages = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+          messageIds: [delivery.messageId],
+        });
+        if (messages.messages[0] === undefined) {
+          const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"]);
+          if (
+            shouldHoldDelegatedCompletionBatch({
+              modelSelection: controls.thread.modelSelection,
+              parentRunId,
+              deliveryTaskIds: delivery.taskIds,
+              subagents,
+            })
+          ) {
+            yield* Effect.sleep(Duration.millis(DELEGATED_COMPLETION_BATCH_TIMEOUT_MS)).pipe(
+              Effect.andThen(
+                offerDelegatedCompletionDeliveryNow(threadId, parentRunId, delivery.generation),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to release held delegated completion batch", {
+                  threadId,
+                  parentRunId,
+                  cause,
+                }),
+              ),
+              FiberMap.run(delegatedBatchWakeTimers, batchKey, { onlyIfMissing: true }),
+            );
+            return;
+          }
+        }
+      }
+      yield* FiberMap.remove(delegatedBatchWakeTimers, batchKey);
+      yield* offerDelegatedCompletionDeliveryNow(threadId, parentRunId);
     });
 
   const offerDelegatedCompletionDeliveries =

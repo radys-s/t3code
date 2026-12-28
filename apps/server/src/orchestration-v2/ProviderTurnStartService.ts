@@ -13,6 +13,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   autoOrchestratorNote,
   autoStateNote,
+  downshiftAutoWakeupSelection,
   MANUAL_FREE_WORKERS_NOTE,
   isSwarmAutoSelection,
   isSuperAutoSelection,
@@ -3525,6 +3526,35 @@ export const layer: Layer.Layer<
         carriesPendingContext || planning !== ""
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
+      let turnModelSelection = run.modelSelection;
+      if (
+        message.delegatedCompletion !== undefined &&
+        routedAutoLevel(run.modelSelection) !== undefined
+      ) {
+        const parentRunId = message.delegatedCompletion.parentRunId;
+        const { subagents } = yield* projectionStore.getThreadRecords(
+          projection.thread.id,
+          ["subagents"],
+          { subagentRunIds: [parentRunId] },
+        );
+        const hasActiveSiblings = subagents.some(
+          (task) =>
+            task.origin === "app_owned" &&
+            task.runId === parentRunId &&
+            task.completionDelivery?.state !== "disposed" &&
+            (task.status === "pending" || task.status === "running" || task.status === "waiting"),
+        );
+        const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+        const provider = providers.find(
+          (candidate) => candidate.instanceId === run.modelSelection.instanceId,
+        );
+        turnModelSelection = downshiftAutoWakeupSelection({
+          selection: run.modelSelection,
+          driver: session.driver,
+          provider,
+          hasActiveSiblings,
+        });
+      }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3587,7 +3617,7 @@ export const layer: Layer.Layer<
             ? {}
             : { senderThreadId: message.senderThreadId }),
         },
-        modelSelection: run.modelSelection,
+        modelSelection: turnModelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       });
     });
