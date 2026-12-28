@@ -2,11 +2,15 @@ import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { MANUAL_FREE_WORKERS_NOTE } from "@t3tools/shared/autoModel";
+
+import { withInlineContext } from "../src/orchestration-v2/ContextHandoffDelivery.ts";
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
   runtime: { readonly driver: ProviderDriverKind; readonly model: string },
 ): ProviderReplayTranscript {
+  if (runtime.driver === "opencode") return withFreeWorkersNote(transcript);
   const harness =
     runtime.driver === "cursor"
       ? "Cursor"
@@ -377,6 +381,28 @@ export function materializeReplayTranscriptRuntimeInstructions(
         };
       }
       return entry;
+    }),
+  };
+}
+
+/** Replaying OpenCode switches it on, and with it the free workers T3 tells a leading chat about. */
+function withFreeWorkersNote(transcript: ProviderReplayTranscript): ProviderReplayTranscript {
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) => {
+      const frame =
+        entry.type === "expect_outbound" && isRecord(entry.frame) ? entry.frame : undefined;
+      if (frame?.type !== "session.promptAsync" || !isRecord(frame.input)) return entry;
+      const parts: ReadonlyArray<unknown> = Array.isArray(frame.input.parts)
+        ? frame.input.parts
+        : [];
+      const text = promptPartText(parts[0]);
+      if (text === undefined) return entry;
+      const noted = { type: "text", text: withInlineContext(MANUAL_FREE_WORKERS_NOTE, text) };
+      return {
+        ...entry,
+        frame: { ...frame, input: { ...frame.input, parts: [noted, ...parts.slice(1)] } },
+      };
     }),
   };
 }
