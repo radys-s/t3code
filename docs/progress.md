@@ -869,3 +869,29 @@ label named no model for a login that reports its weekly usage. The new tests fa
 changes.
 
 **Next.** The lead still has to ask for the review. Watch how much of the weekly quota reviews take.
+
+## 2026-12-28: The fork moves to upstream 0.1.18
+
+**Why.** Tomáš asked for the newest T3 with every feature of the fork kept, and for later releases
+to come in by themselves.
+
+**What.** One branch now holds both laptop build lines (`471879e`, the installed one, and
+`t3/local-auto-route`), upstream v0.1.18 (2,963 commits since the last sync, Wrapped included) and
+the history of `main`. Two rules changed on the way. A thread an agent launches is a normal sidebar
+thread, and the launcher hears about its end only when it asked to. A review an Auto lead delegates
+goes to Neon, then to Claude Sonnet or a Codex GPT with at least 30% of every limit left, then to a
+free worker.
+
+**Bugs found.** Three in how the merge met the free-worker fallback: a busy model failed the job
+instead of handing it on, its deadline could end the next model's run, and an overloaded model stayed
+first in line. Two older ones: the model picker and the machine bar read the clock an hour early, and
+a screen reader heard message syntax instead of the number of free places.
+
+**Proof.** 11,994 server and package tests, 647 web and mobile test files and 240 browser test files
+pass. The failures left are upstream's own on this laptop. The build ran on a copy of the real chats,
+and after the live switch to 0.1.18 (`7f2eef19bed`) all 2,926 threads and 67,286+ messages opened
+cleanly after the database upgrade (migration 157 to 185).
+
+**Next.** Later releases come in through the updater, `linux/t3-update` in `t3-setup-improvements`,
+with automatic conflict agents and `main` fast-forwarding after each update. Upstream moved Ctrl+Tab
+from recent threads to sidebar order; it can be bound back in Settings.
