@@ -1,13 +1,11 @@
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderNativeSubagentThread,
-  resolveProjectProviderInstanceEnabled,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RunId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import {
   autoQuotaPool,
   isAutoModelSelection,
@@ -232,108 +230,111 @@ export const makeNext = Effect.fn("WorkerModelFallback.makeNext")(function* (
   sources: WorkerFallbackSources,
 ) {
   const bridge = yield* WorkerModelFallbackBridge;
+  /** Benches the failed model's pool and picks its replacement, or null when this turn gets none. */
+  const replace = Effect.fn("WorkerModelFallback.replace")(function* (
+    input: WorkerModelFallback.WorkerModelFallbackInput,
+    nowMs: number,
+  ) {
+    const shell = yield* sources.getThreadShell(input.threadId);
+    if (shell === null || shell.activeRunId !== input.runId || !isLocalDelegatedThread(shell)) {
+      return null;
+    }
+    const parentThreadId = shell.lineage.parentThreadId;
+    if (parentThreadId === null) return null;
+    const parent = yield* sources.getThreadShell(parentThreadId);
+    if (parent === null || !isAutoModelSelection(parent.modelSelection)) return null;
+
+    const providers = yield* sources.getProviders;
+    const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
+    // Free workers exist only on OpenCode; another driver has no second free model to switch to.
+    if (provider === undefined || provider.driver !== "opencode" || !provider.enabled) {
+      return null;
+    }
+    // A paid model is not this retry's: only a free worker rotates between free pools.
+    if (autoQuotaPool(provider.driver, input.failedModel) === "*") return null;
+    if (
+      !(yield* sources.isEnabledForProject({
+        projectId: shell.projectId,
+        instanceId: provider.instanceId,
+      }))
+    ) {
+      return null;
+    }
+
+    const bench = workerBench({
+      provider,
+      model: input.failedModel,
+      nowMs,
+      failure: {
+        errorClass: input.failure.class,
+        errorCode: input.failure.code,
+        error: input.failure.message,
+        resetAt: input.failure.resetAt ?? null,
+      },
+    });
+    if (bench === null) return null;
+
+    const benchBlocks = (poolOrModel: string) =>
+      bench.pool === "*" ||
+      bench.pool === poolOrModel ||
+      autoQuotaPool(provider.driver, poolOrModel) === bench.pool;
+    const pool = yield* loadLocalWorkerPool({
+      providers: [provider],
+      // The adapter running this turn is registered for the instance by definition.
+      adapterIds: new Set([provider.instanceId]),
+      projectId: shell.projectId,
+      // Checked above with the same project settings rule.
+      isEnabledForProject: () => Effect.succeed(true),
+    });
+    // A retry runs inside the failed turn, so it cannot re-probe a retained instance's
+    // models the way dispatch does: only an instance that is healthy right now may run it.
+    if (!pool.healthy.some((candidate) => candidate.instanceId === input.instanceId)) {
+      return null;
+    }
+    const pick = pickLocalWorker({
+      pool,
+      driver: provider.driver,
+      requested: { instanceId: provider.instanceId },
+      swarm: isSwarmAutoSelection(parent.modelSelection),
+      superParent: isSuperAutoSelection(parent.modelSelection),
+      // Targeted, so the parent's privacy policy and this instance decide the model.
+      now: nowMs,
+      turnsToday: (instanceId, turnPool) => autoTurnsToday(instanceId, turnPool, nowMs),
+      blocked: (instanceId, turnPool) =>
+        isAutoCoolingDown(instanceId, turnPool, nowMs) ||
+        (instanceId === input.instanceId && benchBlocks(turnPool)),
+      excludeModel: input.failedModel,
+      onlyInstanceId: input.instanceId,
+    });
+    if (pick === null || pick.instanceId !== input.instanceId) return null;
+
+    markAutoCooldown(input.instanceId, bench.untilMs, bench.pool);
+    recordAutoWorkerTurn(input.instanceId, provider.driver, pick.model, nowMs);
+    yield* bridge.record(
+      input.runId,
+      {
+        replacementModel: pick.model,
+        benchedPool: bench.pool,
+        benchedUntilMs: bench.untilMs,
+      },
+      nowMs,
+    );
+    yield* Effect.logInfo("worker model fallback", {
+      threadId: input.threadId,
+      runId: input.runId,
+      failedModel: input.failedModel,
+      model: pick.model,
+      benchedPool: bench.pool,
+    });
+    return pick.model;
+  });
   return Effect.fn("WorkerModelFallback.next")(function* (
     input: WorkerModelFallback.WorkerModelFallbackInput,
   ) {
     const nowMs = yield* sources.nowMs;
     // The adapter owns the turn, but a duplicate event must not bench or charge twice.
     if (!(yield* bridge.claim(input.runId, nowMs))) return null;
-
-    const model = yield* Effect.gen(function* () {
-      const shell = yield* sources.getThreadShell(input.threadId);
-      if (shell === null || shell.activeRunId !== input.runId || !isLocalDelegatedThread(shell)) {
-        return null;
-      }
-      const parentThreadId = shell.lineage.parentThreadId;
-      if (parentThreadId === null) return null;
-      const parent = yield* sources.getThreadShell(parentThreadId);
-      if (parent === null || !isAutoModelSelection(parent.modelSelection)) return null;
-
-      const providers = yield* sources.getProviders;
-      const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
-      // Free workers exist only on OpenCode; another driver has no second free model to switch to.
-      if (provider === undefined || provider.driver !== "opencode" || !provider.enabled) {
-        return null;
-      }
-      // A paid model is not this retry's: only a free worker rotates between free pools.
-      if (autoQuotaPool(provider.driver, input.failedModel) === "*") return null;
-      if (
-        !(yield* sources.isEnabledForProject({
-          projectId: shell.projectId,
-          instanceId: provider.instanceId,
-        }))
-      ) {
-        return null;
-      }
-
-      const bench = workerBench({
-        provider,
-        model: input.failedModel,
-        nowMs,
-        failure: {
-          errorClass: input.failure.class,
-          errorCode: input.failure.code,
-          error: input.failure.message,
-          resetAt: input.failure.resetAt ?? null,
-        },
-      });
-      if (bench === null) return null;
-
-      const benchBlocks = (poolOrModel: string) =>
-        bench.pool === "*" ||
-        bench.pool === poolOrModel ||
-        autoQuotaPool(provider.driver, poolOrModel) === bench.pool;
-      const pool = yield* loadLocalWorkerPool({
-        providers: [provider],
-        // The adapter running this turn is registered for the instance by definition.
-        adapterIds: new Set([provider.instanceId]),
-        projectId: shell.projectId,
-        // Checked above with the same project settings rule.
-        isEnabledForProject: () => Effect.succeed(true),
-      });
-      // A retry runs inside the failed turn, so it cannot re-probe a retained instance's
-      // models the way dispatch does: only an instance that is healthy right now may run it.
-      if (!pool.healthy.some((candidate) => candidate.instanceId === input.instanceId)) {
-        return null;
-      }
-      const pick = pickLocalWorker({
-        pool,
-        driver: provider.driver,
-        requested: { instanceId: provider.instanceId },
-        swarm: isSwarmAutoSelection(parent.modelSelection),
-        superParent: isSuperAutoSelection(parent.modelSelection),
-        // Targeted, so the parent's privacy policy and this instance decide the model.
-        now: nowMs,
-        turnsToday: (instanceId, turnPool) => autoTurnsToday(instanceId, turnPool, nowMs),
-        blocked: (instanceId, turnPool) =>
-          isAutoCoolingDown(instanceId, turnPool, nowMs) ||
-          (instanceId === input.instanceId && benchBlocks(turnPool)),
-        excludeModel: input.failedModel,
-        onlyInstanceId: input.instanceId,
-      });
-      if (pick === null || pick.instanceId !== input.instanceId) return null;
-
-      markAutoCooldown(input.instanceId, bench.untilMs, bench.pool);
-      recordAutoWorkerTurn(input.instanceId, provider.driver, pick.model, nowMs);
-      yield* bridge.record(
-        input.runId,
-        {
-          replacementModel: pick.model,
-          benchedPool: bench.pool,
-          benchedUntilMs: bench.untilMs,
-        },
-        nowMs,
-      );
-      yield* Effect.logInfo("worker model fallback", {
-        threadId: input.threadId,
-        runId: input.runId,
-        failedModel: input.failedModel,
-        model: pick.model,
-        benchedPool: bench.pool,
-      });
-      return pick.model;
-    });
-
+    const model = yield* replace(input, nowMs);
     // A declined retry leaves nothing behind. A granted one keeps its claim until the run
     // ends, so a duplicate event cannot bench or charge twice.
     if (model === null) yield* bridge.release(input.runId);

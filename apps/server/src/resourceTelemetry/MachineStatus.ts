@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off - host name, load averages and disk space have no Effect API.
+// oxlint-disable effecttsgo/node-builtin-import -- host name, load averages and disk space have no Effect API.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-import {
-  type MachineAgent,
-  type MachinePressure,
-  type MachineStatus,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MachineAgent,
+  MachinePressure,
+  MachineStatus,
+} from "@t3tools/contracts/machineStatus";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";

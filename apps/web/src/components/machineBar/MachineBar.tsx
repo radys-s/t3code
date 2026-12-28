@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { MachineStatus, ServerProvider } from "@t3tools/contracts";
+import type { MachineStatus } from "@t3tools/contracts/machineStatus";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { type MachineLimit, recommendNextMachine } from "@t3tools/shared/machineCapacity";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { useGT, plural, part } from "gt-react";

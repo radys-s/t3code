@@ -1,8 +1,5 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

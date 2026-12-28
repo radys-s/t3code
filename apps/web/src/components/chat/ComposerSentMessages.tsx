@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mSource, msg, part, plural } from "gt-react";
 import { MessageSquareTextIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";

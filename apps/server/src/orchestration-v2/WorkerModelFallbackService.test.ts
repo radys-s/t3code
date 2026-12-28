@@ -1,12 +1,10 @@
-import {
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as WorkerModelFallback from "@t3tools/provider-core/server/WorkerModelFallback";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

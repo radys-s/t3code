@@ -1,4 +1,5 @@
-import { isProviderAvailable, type ProjectId, type ServerProvider } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
   AUTO_WORKER_DRIVERS,
   type AutoWorkerPick,

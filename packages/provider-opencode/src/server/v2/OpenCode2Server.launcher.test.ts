@@ -122,6 +122,36 @@ describe("OpenCode2Server with a serve command", () => {
     ),
   );
 
+  it.effect("counts as running only for a borrow that names no project", () =>
+    withLaunchedServer((server, starts) =>
+      Effect.gen(function* () {
+        expect(yield* server.isRunning).toBe(false);
+        yield* server.withConnection(() => Effect.void, { directory: "/projects/a" });
+        expect(yield* server.isRunning).toBe(false);
+        yield* server.withConnection(() => Effect.void);
+        expect(yield* server.isRunning).toBe(true);
+        expect((yield* Ref.get(starts)).length).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("starts a new server for a project once its old one is retired", () =>
+    withLaunchedServer((server) =>
+      Effect.gen(function* () {
+        const target = { directory: "/projects/a" };
+        const first = yield* server.withConnection(
+          (connection) => Effect.as(connection.retire ?? Effect.void, connection.url),
+          target,
+        );
+        const second = yield* server.withConnection(
+          (connection) => Effect.succeed(connection.url),
+          target,
+        );
+        expect(second).not.toBe(first);
+      }),
+    ),
+  );
+
   it.effect("lets the launcher pick its default directory when none is given", () =>
     withLaunchedServer((server, starts) =>
       Effect.gen(function* () {

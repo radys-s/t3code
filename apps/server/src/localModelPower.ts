@@ -1,5 +1,8 @@
-import type { LocalModelPowerInput } from "@t3tools/contracts";
-import { LocalModelPowerError, LocalModelPowerResult } from "@t3tools/contracts";
+import {
+  type LocalModelPowerInput,
+  LocalModelPowerError,
+  LocalModelPowerResult,
+} from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import { serveCommandArgv } from "@t3tools/provider-opencode/settings";
 import * as Context from "effect/Context";

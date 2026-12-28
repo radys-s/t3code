@@ -6,9 +6,9 @@ import * as Layer from "effect/Layer";
 import * as LocalModelPower from "./localModelPower.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerSettingsService from "./serverSettings.ts";
-import * as Contracts from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
-const instanceId = Contracts.ProviderInstanceId.make("local-lm");
+const instanceId = ProviderInstanceId.make("local-lm");
 
 const providerInstances = {
   [instanceId]: {
@@ -82,7 +82,7 @@ it.effect("fails for an instance without a serve command", () => {
   return Effect.gen(function* () {
     const svc = yield* LocalModelPower.LocalModelPower;
     const error = yield* svc
-      .run({ instanceId: Contracts.ProviderInstanceId.make("other"), action: "status" })
+      .run({ instanceId: ProviderInstanceId.make("other"), action: "status" })
       .pipe(
         Effect.match({
           onFailure: (e) => e,

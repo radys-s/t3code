@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 /**
  * "Local" is an OpenCode provider instance whose serve command is the `lm` launcher. Its two

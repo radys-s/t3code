@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -14,15 +16,20 @@ const GiB = 1024 ** 3;
 
 const layerTest = MachineStatus.layer.pipe(
   Layer.provide(
-    Layer.mock(HostResources.HostResources)({
-      read: Effect.succeed({
-        sampledAt: 0,
-        cpuUtilization: 0.25,
-        cpuCount: 4,
-        availableMemoryBytes: 2 * GiB,
-        totalMemoryBytes: 4 * GiB,
+    Layer.succeed(
+      HostResources.HostResources,
+      HostResources.HostResources.of({
+        read: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: 0.25,
+          cpuCount: 4,
+          availableMemoryBytes: 2 * GiB,
+          totalMemoryBytes: 4 * GiB,
+        }),
+        pressure: Stream.make(CALM_HOST_PRESSURE),
+        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
       }),
-    }),
+    ),
   ),
   Layer.provide(ServerSettings.layerTest({ machineStatus: { maxWorkingAgents: 2 } })),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-machine-status-test-" })),

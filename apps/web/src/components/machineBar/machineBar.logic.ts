@@ -1,4 +1,6 @@
-import { PROVIDER_DISPLAY_NAMES, type EnvironmentId, type MachineStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MachineStatus } from "@t3tools/contracts/machineStatus";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { machineCapacity, type MachineCapacity } from "@t3tools/shared/machineCapacity";
 import type { LimitAccount } from "@t3tools/shared/usageLimits";
 

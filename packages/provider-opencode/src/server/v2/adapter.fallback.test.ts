@@ -6,14 +6,14 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -42,7 +42,8 @@ const ATTEMPT = RunAttemptId.make("attempt-opencode-fallback");
 const MESSAGE = MessageId.make("message-opencode-fallback");
 const ROOT_NODE = NodeId.make("node-opencode-fallback");
 const MODEL_SELECTION: ModelSelection = { instanceId: INSTANCE, model: MODEL };
-const FIRST_PROMPT_ID = `msg_t3_turn_${SESSION}:${ATTEMPT}`;
+// The test clock starts at 0, and the prompt's ID ends with the time it was sent.
+const FIRST_PROMPT_ID = `msg_t3_turn_${SESSION}:${ATTEMPT}:0`;
 
 const nativeModel = { providerID: "opencode", id: "big-pickle" };
 
@@ -220,11 +221,13 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
     url: "http://test.invalid",
     version: "2.0.18",
     external: true,
+    environment: {},
   };
   const server = OpenCode2Server.OpenCode2Server.of({
     withConnection: (use) => use(connection),
     forget: Effect.void,
     closeIdle: Effect.void,
+    isRunning: Effect.succeed(true),
     connections: Stream.empty,
     perProject: false,
   });
@@ -311,8 +314,18 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       ...overrides,
     });
 
+  let seq = 0;
+  // OpenCode numbers its durable events; the adapter reads a successful end's ID and number.
   const emit = (event: object) =>
-    Queue.offer(nativeEvents, event as OpenCode2Client.OpenCode2StreamEvent);
+    Effect.suspend(() => {
+      seq += 1;
+      return Queue.offer(nativeEvents, {
+        id: `evt_fallback${String(seq).padStart(4, "0")}`,
+        created: seq,
+        durable: { aggregateID: SESSION, seq, version: 1 },
+        ...event,
+      } as OpenCode2Client.OpenCode2StreamEvent);
+    });
 
   const snapshot = () =>
     Effect.gen(function* () {

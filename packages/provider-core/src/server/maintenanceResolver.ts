@@ -8,11 +8,8 @@ import type {
   ProviderMaintenanceCapabilities,
   ProviderMaintenanceCommandAction,
 } from "@t3tools/provider-core/server/maintenance";
-import {
-  ProviderDriverKind,
-  type ServerProvider,
-  type ServerProviderVersionAdvisory,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderVersionAdvisory } from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -879,11 +876,8 @@ const followVitePlusSystemFirstShim = Effect.fn("followVitePlusSystemFirstShim")
 const followOmarchyAccountDispatcher = Effect.fn("followOmarchyAccountDispatcher")(function* (
   context: ProviderMaintenanceResolutionContext,
 ) {
-  if (
-    !normalizeCommandPath(context.resolvedCommandPath).includes(
-      "/.local/share/omarchy/agent-accounts/bin/",
-    )
-  ) {
+  // Omarchy 4.6.1 moved the dispatchers from ~/.local/share to ~/.local/state; its own scripts match this segment.
+  if (!normalizeCommandPath(context.resolvedCommandPath).includes("/omarchy/agent-accounts/bin/")) {
     return context;
   }
   return yield* resolveNextOnPath(context);
@@ -1226,6 +1220,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       // does first. Every keg of this brew shares the one update lock, hence the one key.
       refreshLatestVersionSource: {
         key: ["homebrew-update", brewPath].join("\0"),
+        lockKey: HOMEBREW_UPDATE_LOCK_KEY,
         run: Effect.gen(function* () {
           // Brew reports the opt-out itself, since brew.env can set it too.
           const config = yield* runProbe(brewPath, ["config"], context.env);

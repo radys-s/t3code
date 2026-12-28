@@ -1,4 +1,5 @@
-import type { ModelFavorite, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelFavorite } from "@t3tools/contracts/settings";
 import { AUTO_LEVEL_MODELS, isAutoModelSlug } from "@t3tools/shared/autoModel";
 
 import type { ModelEsque } from "./providerIconUtils";

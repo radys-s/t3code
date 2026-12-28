@@ -1,8 +1,5 @@
-import {
-  ProviderInstanceId,
-  type ModelSelection,
-  type ProviderDriverKind,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   AUTO_DAILY_TURN_CAPS,
   AUTO_WINDOW_ID_PREFIX,

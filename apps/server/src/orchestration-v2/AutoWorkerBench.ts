@@ -1,10 +1,10 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
   type OrchestrationV2ProviderFailureClass,
   type OrchestrationV2ThreadShell,
-  type RunId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   AUTO_WORKER_DRIVERS,
   ZEN_FREE_POOL,

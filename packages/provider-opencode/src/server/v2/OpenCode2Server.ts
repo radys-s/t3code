@@ -27,8 +27,12 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
+  /** What a server T3 started inherits. An external one has its own. */
+  readonly environment: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
+  /** Ends an owned process once its borrowers let go, and lends it to no one else. */
+  readonly retire?: Effect.Effect<void>;
 }
 
 /** Only a launcher server cares: it serves one project and must be told T3's MCP port. */
@@ -50,6 +54,8 @@ export class OpenCode2Server extends Context.Service<
     readonly forget: Effect.Effect<void>;
     /** Stops an owned server no one is borrowing; a configured server is not T3's to stop. */
     readonly closeIdle: Effect.Effect<void>;
+    /** Whether a borrow would reuse a server instead of starting one. */
+    readonly isRunning: Effect.Effect<boolean>;
     /** Each newly verified connection; borrowing a running server publishes nothing. */
     readonly connections: Stream.Stream<OpenCode2Connection>;
     /** True when each project directory gets its own server. */
@@ -173,7 +179,13 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   ) {
     const api = yield* opencode.connect({ baseUrl: url, password });
     const version = yield* verifyServer(api.client, input.environment);
-    return { ...api, url, version, external } satisfies OpenCode2Connection;
+    return {
+      ...api,
+      url,
+      version,
+      external,
+      environment: input.environment,
+    } satisfies OpenCode2Connection;
   });
   let latest: OpenCode2Connection | undefined;
   const verified = yield* Effect.acquireRelease(
@@ -202,6 +214,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
         latest = undefined;
       }),
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections,
       perProject: false,
     });
@@ -237,12 +250,17 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
+          ? use({
+              ...latest,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              retire: owner.retire(server),
+            })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),
     forget: Effect.void,
     closeIdle: owner.closeIdle,
+    isRunning: owner.isRunning,
     connections,
     perProject: false,
   });
@@ -265,10 +283,13 @@ const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input:
   const lock = yield* Semaphore.make(1);
   const owners = new Map<string, OpenCodeServerOwner.OpenCodeServerOwner["Service"]>();
   let mcpPort: number | undefined;
+  const defaultMode: LocalMode = { heretic: false, online: false };
+  const ownerKey = (directory: string | undefined, mode: LocalMode) =>
+    `${directory ?? ""}\u0000${mode.heretic ? "heretic" : "safe"}\u0000${mode.online ? "online" : "offline"}`;
   const ownerFor = (directory: string | undefined, mode: LocalMode) =>
     lock.withPermit(
       Effect.suspend(() => {
-        const key = `${directory ?? ""}\u0000${mode.heretic ? "heretic" : "safe"}\u0000${mode.online ? "online" : "offline"}`;
+        const key = ownerKey(directory, mode);
         const existing = owners.get(key);
         if (existing !== undefined) return Effect.succeed(existing);
         return OpenCodeServerOwner.make({
@@ -292,20 +313,25 @@ const makeLaunched = Effect.fn("OpenCode2Server.makeLaunched")(function* (input:
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function* (use, target) {
       if (target?.mcpPort !== undefined) mcpPort = target.mcpPort;
-      const owner = yield* ownerFor(
-        target?.directory,
-        target?.localMode ?? { heretic: false, online: false },
-      );
+      const owner = yield* ownerFor(target?.directory, target?.localMode ?? defaultMode);
       return yield* owner.withServer((server) => {
         const connection = input.connected(server.url);
         return connection === undefined
           ? Effect.die(new Error("OpenCode 2 server was lent before verification."))
-          : use({ ...connection, processExit: server.exitCode.pipe(Effect.asVoid) });
+          : use({
+              ...connection,
+              processExit: server.exitCode.pipe(Effect.asVoid),
+              retire: owner.retire(server),
+            });
       });
     }),
     forget: Effect.void,
     closeIdle: Effect.suspend(() =>
       Effect.forEach(owners.values(), (owner) => owner.closeIdle, { discard: true }),
+    ),
+    // The callers that ask borrow without a target, so a project's own server does not count.
+    isRunning: Effect.suspend(
+      () => owners.get(ownerKey(undefined, defaultMode))?.isRunning ?? Effect.succeed(false),
     ),
     connections: input.connections,
     perProject: true,

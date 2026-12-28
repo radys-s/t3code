@@ -1,4 +1,4 @@
-import type { MachineStatus } from "@t3tools/contracts";
+import type { MachineStatus } from "@t3tools/contracts/machineStatus";
 
 // Ported from Hub Power's `capacity()` (radys-s/hub-power, app.pyw), constants unchanged.
 // Measured on hub2: an agent holds 120-400 MB, up to 0.7-1.7 GB while it builds or tests.

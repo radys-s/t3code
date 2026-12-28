@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -26,6 +27,7 @@ function makeStubServer(perProject: boolean) {
     withConnection: (use) => use({ client: {} as never, forget: Effect.void } as never),
     forget: Effect.void,
     closeIdle: Effect.void,
+    isRunning: Effect.succeed(true),
     connections: Stream.empty,
     perProject,
   });

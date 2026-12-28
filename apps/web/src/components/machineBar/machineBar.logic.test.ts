@@ -1,4 +1,5 @@
-import { EnvironmentId, type MachineStatus } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MachineStatus } from "@t3tools/contracts/machineStatus";
 import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
