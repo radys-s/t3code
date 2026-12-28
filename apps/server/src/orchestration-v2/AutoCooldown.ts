@@ -6,9 +6,11 @@ import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   AUTO_WINDOW_ID_PREFIX,
+  ZEN_FREE_POOL,
   autoDailyCap,
   providerDailyCap,
   autoQuotaPool,
+  autoWorkerGroup,
   localDayStartMs,
 } from "@t3tools/shared/autoModel";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +35,12 @@ let statePath: string | undefined;
 /** `instance|pool`; pool "*" is the whole account (see `autoQuotaPool`). */
 function key(instanceId: string, pool: string): string {
   return `${instanceId}|${pool}`;
+}
+
+/** Every bench that covers `pool`: its own, the account's, and Zen's shared one for its free models. */
+function benchKeys(instanceId: string, pool: string): ReadonlyArray<string> {
+  const pools = autoWorkerGroup(pool) === "zen" ? [pool, "*", ZEN_FREE_POOL] : [pool, "*"];
+  return pools.map((p) => key(instanceId, p));
 }
 
 function dropOldTurns(nowMs: number): void {
@@ -107,7 +115,7 @@ export function markAutoCooldown(instanceId: string, untilMs: number, pool = "*"
 export function isAutoCoolingDown(instanceId: string, pool: string, nowMs: number): boolean {
   let expired = false;
   let cooling = false;
-  for (const k of new Set([key(instanceId, "*"), key(instanceId, pool)])) {
+  for (const k of new Set(benchKeys(instanceId, pool))) {
     const until = cooldowns.get(k)?.until;
     if (until === undefined) continue;
     if (until > nowMs) cooling = true;
@@ -202,10 +210,7 @@ const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** Until when `pool` of `instanceId` is benched, or undefined. */
 function cooldownUntil(instanceId: string, pool: string, nowMs: number): number | undefined {
-  const until = Math.max(
-    cooldowns.get(key(instanceId, pool))?.until ?? 0,
-    cooldowns.get(key(instanceId, "*"))?.until ?? 0,
-  );
+  const until = Math.max(...benchKeys(instanceId, pool).map((k) => cooldowns.get(k)?.until ?? 0));
   return until > nowMs ? until : undefined;
 }
 
