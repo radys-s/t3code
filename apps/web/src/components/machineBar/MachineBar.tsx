@@ -314,7 +314,7 @@ function MachineChipButton({ chip }: { readonly chip: MachineChip }) {
 /** Fixed under the window's header row; the layout reserves `--machine-bar-height` for it. */
 export function MachineBar() {
   const gt = useGT();
-  const now = Date.parse(useNowMinute());
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const chips = machineChips(useAtomValue(machineEnvironmentsAtom), now);
   return (
     <div

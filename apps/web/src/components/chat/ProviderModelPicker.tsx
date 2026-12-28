@@ -189,7 +189,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? undefined
       : selectedInstanceOptions[0]);
   const isAuto = isAutoModelSlug(props.model);
-  const now = Date.parse(nowMinute);
+  const now = Date.parse(`${nowMinute}:00Z`);
   // Names the model Auto would pick now, at this selection's level (default level elsewhere).
   const autoRoute = describeAutoRoute({
     entries: props.instanceEntries,
