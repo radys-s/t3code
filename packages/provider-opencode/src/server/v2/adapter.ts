@@ -208,6 +208,8 @@ interface ActiveTurn {
         readonly startedAt: DateTime.Utc;
         // Epoch ms after which a retry still without output fails the turn.
         readonly deadline: number;
+        // Not on the running retry's failure: there it holds every launch of the account until then.
+        readonly resetAt: string | null;
       }
     | undefined;
   interrupted: boolean;
@@ -768,6 +770,14 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.map(DateTime.formatIso),
     Option.getOrNull,
   );
+const limitResetAt = (
+  { message, status, response }: Parameters<typeof isUsageLimit>[0],
+  nowMs: number,
+) =>
+  claudeUsageLimit(message)?.resetAt ??
+  usageLimitResetAt(response?.body) ??
+  openRouterDailyCapResetAt(message, nowMs) ??
+  openRouterDailyCapResetAt(readableProviderErrorMessage(message, status, response?.body), nowMs);
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -2013,6 +2023,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
             ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
             : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
+        resetAt: limitResetAt(error, DateTime.toEpochMillis(now)),
       };
       yield* emitRetry(state, turn, "running");
       if (previous === undefined) {
@@ -2028,8 +2039,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       startedAt: DateTime.Utc,
     ) => Effect.Effect<void> = Effect.fnUntraced(function* (state, turn, startedAt) {
       // The provider's first output ends the window; a later retry starts one with a new startedAt.
+      // A pending worker fallback ends the turn itself when no other model takes over.
       const current = () =>
-        state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
+        state.active === turn && !turn.fallbackPending && turn.retry?.startedAt === startedAt
+          ? turn.retry
+          : undefined;
       for (let retry = current(); retry !== undefined; retry = current()) {
         const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
         if (remaining > 0) {
@@ -2046,10 +2060,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               return;
             }
             markUnsettled(state);
-            yield* finishTurn(state, {
-              status: "failed",
-              failure: { ...expired.failure, retryable: null },
+            const failure = makeProviderFailure({
+              message: expired.failure.message,
+              code: expired.failure.code,
+              class: expired.failure.class,
+              resetAt: expired.resetAt,
             });
+            if (yield* retryOnFallbackModel(state, turn, failure, true)) return;
+            yield* finishTurn(state, { status: "failed", failure });
             // Not awaited under the lock: a slow OpenCode must not stall the session's other threads.
             yield* client.session
               .interrupt({ sessionID: Session.ID.make(state.sessionId) })
@@ -3804,21 +3822,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
-          const readable = readableProviderErrorMessage(message, status, response?.body);
-          const now = DateTime.toEpochMillis(yield* DateTime.now);
           return yield* failTurn(
             state,
             turn,
             makeProviderFailure({
-              message: readable,
+              message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt:
-                claudeUsageLimit(message)?.resetAt ??
-                usageLimitResetAt(response?.body) ??
-                openRouterDailyCapResetAt(message, now) ??
-                openRouterDailyCapResetAt(readable, now) ??
-                null,
+              resetAt: limitResetAt(event.data.error, DateTime.toEpochMillis(yield* DateTime.now)),
             }),
           );
         }
@@ -4120,16 +4131,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, end);
     });
 
-    /**
-     * A failed worker turn may continue on the model the server picks. The service is
-     * optional; without it a failure keeps today's terminal path. One fallback per turn.
-     * The decision and switch run off the event lock, so a Stop settles the turn first;
-     * every later step checks the turn is still active and never prompts after a Stop.
-     */
+    // A failed worker turn may continue once on a model the server picks; `stillRunning` is a run
+    // that must stop first. All of it runs off the event lock, so a Stop can settle the turn first:
+    // every step checks that the turn is still active, and nothing is prompted after a Stop.
     const retryOnFallbackModel = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
       failure: OrchestrationV2ProviderFailure,
+      stillRunning = false,
     ) {
       const fallback = Option.getOrUndefined(workerModelFallback);
       const runId = turn.input.runId;
@@ -4145,7 +4154,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Claimed before the call so a duplicate failure event cannot ask twice.
       turn.fallbackTried = true;
       turn.fallbackPending = true;
+      const sessionID = Session.ID.make(state.sessionId);
       const continueOnFallback = Effect.gen(function* () {
+        if (stillRunning) {
+          const stopped = yield* client.session.interrupt({ sessionID }).pipe(
+            Effect.timeout(INTERRUPT_TIMEOUT),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not stop the retrying model; ending the turn.", cause).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+          if (!stopped) return false;
+        }
         if (state.active !== turn || turn.interrupted) return false;
         const model = yield* fallback
           .next({
@@ -4173,7 +4195,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
           return false;
         }
-        const sessionID = Session.ID.make(state.sessionId);
         const switched = yield* client.session.switchModel({ sessionID, model: next }).pipe(
           Effect.as(true),
           Effect.catchCause((cause) =>
@@ -4190,6 +4211,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Ignore the failed execution's trailing events until the retry's own start arrives.
         turn.awaitingStart = true;
         yield* clearHeldEnd(turn);
+        // The next model's retries get a budget of their own.
+        yield* emitRetry(state, turn, "completed");
+        turn.retry = undefined;
         return yield* client.session
           .prompt({
             sessionID,

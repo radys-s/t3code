@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -21,7 +22,9 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -87,6 +90,19 @@ const failed = (message: string) => ({
     error: { type: "provider.unknown", message, status: 500 },
   },
 });
+const interrupted = { type: "session.execution.interrupted", data: { sessionID: SESSION } };
+/** OpenCode will send the refused request again in 30 seconds. */
+const retryScheduled = (message: string) => ({
+  type: "session.retry.scheduled",
+  created: 0,
+  data: {
+    sessionID: SESSION,
+    assistantMessageID: "msg_retrying",
+    attempt: 2,
+    at: 30_000,
+    error: { type: "provider.rate-limit", message, status: 429 },
+  },
+});
 const delivered = (inboxID: string) => ({
   type: "session.inbox.delivered",
   data: { sessionID: SESSION, inboxID },
@@ -117,6 +133,7 @@ type PromptCall = {
   readonly delivery?: string;
 };
 type SwitchCall = { readonly providerID: string; readonly id: string };
+type ErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
 type HarnessOptions = {
   readonly fallback?: (
     input: WorkerModelFallback.WorkerModelFallbackInput,
@@ -124,6 +141,8 @@ type HarnessOptions = {
   readonly report?: (input: WorkerModelFallback.WorkerModelFallbackReport) => Effect.Effect<void>;
   /** The native session's answer to interrupt; a real idle session reports nothing interrupted. */
   readonly interrupt?: { readonly interrupted: boolean };
+  /** Replaces the interrupt's answer, to fail it. */
+  readonly interruptReply?: Effect.Effect<{ readonly interrupted: boolean }>;
   /** Replaces the model switch, to gate or fail it. */
   readonly switchModel?: (model: SwitchCall) => Effect.Effect<boolean>;
   /** Replaces the prompt's reply, to hold it while native already runs the prompt. */
@@ -136,6 +155,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
   const switchCalls = yield* Queue.unbounded<SwitchCall>();
   const prompts: Array<PromptCall> = [];
   const switches: Array<SwitchCall> = [];
+  const calls: Array<"prompt" | "interrupt" | "switch"> = [];
   let cancels = 0;
 
   const client = {
@@ -184,6 +204,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       switchModel: ({ model }: { readonly model: typeof nativeModel }) =>
         Effect.suspend(() => {
           const call = { providerID: model.providerID, id: model.id };
+          calls.push("switch");
           switches.push(call);
           Queue.offerUnsafe(switchCalls, call);
           return options.switchModel === undefined
@@ -193,11 +214,18 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       instructions: { entry: { put: () => Effect.succeed(true) } },
       prompt: (input: PromptCall) =>
         Effect.suspend(() => {
+          calls.push("prompt");
           prompts.push(input);
           Queue.offerUnsafe(promptCalls, input);
           return options.prompt === undefined ? Effect.succeed(true) : options.prompt(input);
         }),
-      interrupt: () => Effect.succeed(options.interrupt ?? { interrupted: true }),
+      interrupt: () =>
+        Effect.suspend(() => {
+          calls.push("interrupt");
+          return (
+            options.interruptReply ?? Effect.succeed(options.interrupt ?? { interrupted: true })
+          );
+        }),
       inbox: {
         cancel: () =>
           Effect.sync(() => {
@@ -277,12 +305,16 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
     >();
   const turnStarted = yield* Deferred.make<ProviderTurnId>();
+  const errorItems = yield* Queue.unbounded<ErrorItem>();
   yield* runtime.events.pipe(
     Stream.tap((event) =>
       Effect.gen(function* () {
         yield* Ref.update(collected, (events) => [...events, event]);
         if (event.type === "provider_turn.updated" && event.providerTurn.status === "running") {
           yield* Deferred.succeed(turnStarted, event.providerTurn.id);
+        }
+        if (event.type === "turn_item.updated" && event.turnItem.type === "error") {
+          yield* Queue.offer(errorItems, event.turnItem);
         }
         if (event.type === "turn.terminal") yield* Deferred.succeed(terminal, event);
       }),
@@ -332,6 +364,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
       return {
         prompts: [...prompts],
         switches: [...switches],
+        calls: [...calls],
         cancels,
         events: yield* Ref.get(collected),
       };
@@ -347,6 +380,7 @@ const harness = Effect.fn("fallbackHarness")(function* (options: HarnessOptions 
     turnStarted,
     promptCalls,
     switchCalls,
+    errorItems,
   };
 });
 
@@ -814,6 +848,157 @@ describe("OpenCode2Adapter worker model fallback", () => {
       {
         fallback: () =>
           Deferred.succeed(called, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+      },
+    );
+  });
+});
+
+describe("OpenCode2Adapter worker model fallback at the retry budget", () => {
+  /** The next prompt, or a failure when the turn ends without one. */
+  const nextPrompt = (h: Effect.Success<ReturnType<typeof harness>>) =>
+    Effect.raceFirst(
+      Queue.take(h.promptCalls),
+      Deferred.await(h.terminal).pipe(
+        Effect.flatMap((terminal) => Effect.die(new Error(`The turn ended ${terminal.status}.`))),
+      ),
+    );
+  const startRetrying = Effect.fnUntraced(function* (
+    h: Effect.Success<ReturnType<typeof harness>>,
+    message: string,
+  ) {
+    yield* h.startTurn();
+    yield* Queue.take(h.promptCalls);
+    yield* h.emit(started);
+    yield* h.emit(retryScheduled(message));
+    return yield* Queue.take(h.errorItems);
+  });
+
+  it.effect("stops a model that keeps retrying and continues on the fallback", () =>
+    test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* startRetrying(h, "Rate limit exceeded.");
+          yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
+          yield* nextPrompt(h);
+          // The stopped run's own end arrives late and must not end the fallback's turn.
+          yield* h.emit(interrupted);
+          yield* h.emit(started);
+          yield* h.emit(succeeded);
+          const terminal = yield* Deferred.await(h.terminal);
+          const state = yield* h.snapshot();
+          assert.equal(terminal.status, "completed");
+          assert.deepEqual(state.calls, ["prompt", "interrupt", "switch", "prompt"]);
+          assert.equal(state.events.filter((event) => event.type === "turn.terminal").length, 1);
+        }),
+      { fallback: fallbackTo(FALLBACK_MODEL) },
+    ),
+  );
+
+  it.effect("does not end the fallback model's run at the failed model's deadline", () =>
+    test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* startRetrying(h, "Rate limit exceeded.");
+          yield* TestClock.adjust("9 minutes");
+          yield* h.emit(failed("model unavailable"));
+          yield* nextPrompt(h);
+          assert.equal((yield* Queue.take(h.errorItems)).status, "completed");
+          yield* h.emit(started);
+          // The fallback model thinks past the first model's ten minutes before its first output.
+          yield* TestClock.adjust("2 minutes");
+          yield* h.emit(succeeded);
+          assert.equal((yield* Deferred.await(h.terminal)).status, "completed");
+        }),
+      { fallback: fallbackTo(FALLBACK_MODEL) },
+    ),
+  );
+
+  it.effect("gives the fallback model a retry budget of its own", () =>
+    test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* startRetrying(h, "first model busy");
+          yield* TestClock.adjust("9 minutes");
+          yield* h.emit(failed("model unavailable"));
+          yield* nextPrompt(h);
+          assert.equal((yield* Queue.take(h.errorItems)).status, "completed");
+          yield* h.emit(started);
+          yield* h.emit(retryScheduled("fallback model busy"));
+          const retrying = yield* Queue.take(h.errorItems);
+          assert.equal(DateTime.toEpochMillis(retrying.startedAt!), 9 * 60_000);
+          yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "failed");
+          if (terminal.status !== "failed") return;
+          assert.equal(terminal.failure.message, "fallback model busy");
+          // One fallback per turn: the second model's budget ends it.
+          assert.equal((yield* h.snapshot()).switches.length, 1);
+        }),
+      { fallback: fallbackTo(FALLBACK_MODEL) },
+    ),
+  );
+
+  it.effect("fails at the budget when the server declines, and names when the limit resets", () => {
+    const decisions: Array<WorkerModelFallback.WorkerModelFallbackInput> = [];
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          const retrying = yield* startRetrying(
+            h,
+            "Rate limit exceeded: free-models-per-day-high-balance.",
+          );
+          // On a running retry a reset would hold every launch of the account until then.
+          assert.isUndefined(retrying.failure.resetAt);
+          yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "failed");
+          assert.deepEqual((yield* h.snapshot()).calls, ["prompt", "interrupt"]);
+          assert.equal(decisions[0]?.failure.resetAt, "1970-01-02T00:00:00.000Z");
+        }),
+      { fallback: fallbackTo(null, decisions) },
+    );
+  });
+
+  it.effect("lets a Stop win while the server picks the next model", () => {
+    const called = Deferred.makeUnsafe<void>();
+    const gate = Deferred.makeUnsafe<string | null>();
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* startRetrying(h, "Rate limit exceeded.");
+          yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
+          yield* Effect.raceFirst(Deferred.await(called), Deferred.await(h.terminal));
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: yield* Deferred.await(h.turnStarted),
+          });
+          yield* Deferred.succeed(gate, FALLBACK_MODEL);
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "interrupted");
+          assert.deepEqual((yield* h.snapshot()).calls, ["prompt", "interrupt", "interrupt"]);
+        }),
+      {
+        fallback: () =>
+          Deferred.succeed(called, undefined).pipe(Effect.andThen(Deferred.await(gate))),
+      },
+    );
+  });
+
+  it.effect("never prompts another model while the old run could not be stopped", () => {
+    const decisions: Array<WorkerModelFallback.WorkerModelFallbackInput> = [];
+    return test(
+      (h) =>
+        Effect.gen(function* () {
+          yield* startRetrying(h, "Rate limit exceeded.");
+          yield* TestClock.adjust(PROVIDER_RETRY_BUDGET_MS);
+          const terminal = yield* Deferred.await(h.terminal);
+          assert.equal(terminal.status, "failed");
+          assert.deepEqual((yield* h.snapshot()).calls, ["prompt", "interrupt"]);
+          assert.equal(decisions.length, 0);
+        }),
+      {
+        fallback: fallbackTo(FALLBACK_MODEL, decisions),
+        interruptReply: Effect.die(new Error("OpenCode is unreachable")),
       },
     );
   });
