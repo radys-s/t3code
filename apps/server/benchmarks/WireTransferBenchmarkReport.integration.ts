@@ -140,7 +140,8 @@ const SCENARIO_CEILINGS: Readonly<
   remote: {
     "config-cold-open": { totalWireBytes: 6_050, totalDecodedBytes: 41_200 },
     "config-late-discovery": { totalWireBytes: 15_200, totalDecodedBytes: 122_000 },
-    "config-provider-refresh": { totalWireBytes: 300, totalDecodedBytes: 1_600 },
+    // About 750 B of it are the Auto windows of OpenCode and Antigravity (`withAutoBudgetWindows`).
+    "config-provider-refresh": { totalWireBytes: 300, totalDecodedBytes: 2_550 },
     "settings-single-field-edit": { totalWireBytes: 350, totalDecodedBytes: 7_900 },
     "server-lifecycle-subscribe": { totalWireBytes: 650, totalDecodedBytes: 1_100 },
     "shell-snapshot-cold": { totalWireBytes: 2_900, totalDecodedBytes: 50_500 },
@@ -170,7 +171,7 @@ const SCENARIO_CEILINGS: Readonly<
   uncompressed: {
     "config-cold-open": { totalWireBytes: 41_200, totalDecodedBytes: 41_200 },
     "config-late-discovery": { totalWireBytes: 122_000, totalDecodedBytes: 122_000 },
-    "config-provider-refresh": { totalWireBytes: 1_600, totalDecodedBytes: 1_600 },
+    "config-provider-refresh": { totalWireBytes: 2_550, totalDecodedBytes: 2_550 },
     "settings-single-field-edit": { totalWireBytes: 7_900, totalDecodedBytes: 7_900 },
     "server-lifecycle-subscribe": { totalWireBytes: 1_150, totalDecodedBytes: 1_100 },
     "shell-snapshot-cold": { totalWireBytes: 51_000, totalDecodedBytes: 50_500 },
