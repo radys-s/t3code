@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -32,6 +33,7 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
 } from "../../testkit/PullRequestFixtures.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -503,7 +505,12 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null)),
       );
       assert.deepEqual(settled, [owner, missingTime, stack]);
-    }).pipe(Effect.provide(dependencies));
+    }).pipe(
+      Effect.provide(dependencies),
+      Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:settlement")),
+      }),
+    );
   }),
 );
 
