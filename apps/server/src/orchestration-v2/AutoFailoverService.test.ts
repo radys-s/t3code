@@ -583,4 +583,30 @@ describe("autoRunUpdateAction", () => {
     expect(autoRunUpdateAction("running")).toBe("wait");
     expect(autoRunUpdateAction("waiting")).toBe("wait");
   });
+
+  it("shows every Zen free model out of quota once one of them hits Zen's shared limit", () => {
+    clearAutoCooldowns();
+    const opencode = {
+      instanceId: "opencode",
+      driver: "opencode",
+      models: [
+        { slug: "opencode/big-pickle" },
+        { slug: "opencode/hy4-flash-free" },
+        { slug: "school/Qwen3.8-27B" },
+      ],
+    } as unknown as Parameters<typeof withAutoBudgetWindows>[0][number];
+    const windows = (at: number) =>
+      withAutoBudgetWindows([opencode], at)[0]!.usageLimits?.windows.map((w) => [
+        w.id,
+        w.usedPercent,
+      ]);
+    markAutoCooldown("opencode", now + 3_600_000, "zen-free");
+    expect(windows(now)).toEqual([
+      ["auto-quota-opencode/big-pickle", 100],
+      ["auto-quota-opencode/hy4-flash-free", 100],
+      ["auto-budget-school/Qwen3.8-27B", 0],
+    ]);
+    expect(windows(now + 3_600_000)?.[0]).toEqual(["auto-budget-opencode/big-pickle", 0]);
+    clearAutoCooldowns();
+  });
 });
